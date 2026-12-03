@@ -1,0 +1,411 @@
+import { createDashboardFetch } from "./routes.js";
+let routeStorage;
+try { routeStorage = window.localStorage; } catch {}
+const dashboardFetch = createDashboardFetch({
+  storage: routeStorage,
+  initialRoutes: null,
+  onStatusRoute(route) {
+    document.getElementById("connection-route").textContent = route === "primary" ? "当前线路 · 主线路"
+      : route === "standby" ? "当前线路 · 备用线路" : "主、备线路暂时无法连接，等待自动重试。";
+  }
+});
+"use strict";
+const $ = id => document.getElementById(id);
+const loopback = ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
+if(location.hash.startsWith("#control="))history.replaceState(null,"",location.pathname+location.search);
+const controlLabels={running:"调度已开启",pausing:"正在暂停",paused:"已暂停",resuming:"正在恢复",error:"操作未完成"};
+let controlState=null,controlAction=null,controlMessage="",controlSeq=0,controlTimer;
+function trainingSnapshotOnHold(){
+  return controlState?.paused===true || ["pausing","resuming"].includes(controlState?.phase);
+}
+function paintControl(){
+  const s=controlState;
+  const canControl=s?.can_control===true;
+  const transition=["pausing","resuming"].includes(s?.phase);
+  $("control-pause").disabled=!canControl || Boolean(controlAction) || transition || s.phase==="paused";
+  $("control-resume").disabled=!canControl || Boolean(controlAction) || transition || s.phase==="running";
+  const label=controlAction?(controlAction==="pause"?"正在请求暂停…":"正在请求继续…"):controlLabels[s?.phase];
+  $("control-status").textContent=label||"状态暂不可用";
+  const detail=$("control-detail");
+  const text=[controlMessage||s?.detail];
+  if(trainingSnapshotOnHold())text.push("本机数据为暂停前最后一次采样。");
+  detail.textContent=text.filter(Boolean).join(" ");
+  detail.dataset.error=String(Boolean(controlMessage) || s?.phase==="error");
+  detail.hidden=!detail.textContent;
+}
+function applyControl(info){
+  if(!Object.hasOwn(controlLabels,info?.phase) || typeof info.paused!=="boolean" || typeof info.can_control!=="boolean")
+    throw Error("控制状态暂不可用。");
+  const wasHeld=trainingSnapshotOnHold();
+  controlState=info;
+  paintControl();
+  if(state){displayFlow(state);if(wasHeld!==trainingSnapshotOnHold())paintWarnings(state);}
+  clearTimeout(controlTimer);
+  if(["pausing","resuming"].includes(info.phase) && !document.hidden)controlTimer=setTimeout(()=>readControl(),1800);
+}
+async function readControl(keepMessage=false){
+  if(controlAction)return;
+  const seq=++controlSeq;
+  try{
+    const response=await dashboardFetch("/api/local-control",{cache:"no-store",mode:"same-origin",redirect:"error",signal:AbortSignal.timeout(18000)});
+    if(!response.ok)throw Error();
+    const info=await response.json();
+    if(seq!==controlSeq)return;
+    if(!keepMessage)controlMessage="";
+    applyControl(info);
+  }catch{
+    if(seq!==controlSeq)return;
+    controlState=null;
+    controlMessage="无法读取本机控制状态，请点击“立即刷新”重试。";
+    paintControl();
+  }
+}
+async function changeControl(action){
+  if(controlAction || !controlState?.can_control || $("control-"+action).disabled)return;
+  ++controlSeq;
+  clearTimeout(controlTimer);
+  controlAction=action;
+  if(state)displayFlow(state);
+  controlMessage="";
+  paintControl();
+  try{
+    const response=await dashboardFetch("/api/local-control",{method:"POST",cache:"no-store",mode:"same-origin",redirect:"error",
+      headers:{"Content-Type":"application/json","X-AQMJ-Control":"1"},body:JSON.stringify({action}),signal:AbortSignal.timeout(30000)});
+    const info=await response.json();
+    if(!response.ok)throw Error(typeof info.error==="string"?info.error:"请求未成功，请刷新后重试。");
+    controlAction=null;
+    applyControl(info);
+  }catch(error){
+    controlAction=null;
+    controlMessage=error.name==="TimeoutError"?"请求已超时，正在核对实际状态。":
+      (error.name==="Error"?error.message:"连接中断，正在核对实际状态。");
+    paintControl();
+    await readControl(true);
+  }
+}
+const num = v => typeof v === "number" && Number.isFinite(v);
+const fmt = (v, digits=0) => num(v) ? v.toLocaleString("zh-CN", {minimumFractionDigits:digits, maximumFractionDigits:digits}) : "—";
+const signed = (v, digits=2) => num(v) ? (v>0?"+":"")+fmt(v,digits) : "—";
+const ci = (v,digits=2) => Array.isArray(v) && v.length===2 ? v.map(x=>fmt(x,digits)).join(" 至 ") : "—";
+const phaseNames = {training:"更新权重",fitting:"更新权重",encoding:"编码样本",checking:"核对牌墙",collecting:"自对弈",rating:"实战评测",dev:"初评",confirm:"独立确认",waiting:"等待调度",finished:"已完成",complete:"数据已收齐",interrupted:"运行中断",receiving:"接收数据",importing:"导入数据",loading:"加载模型","self-exploration-data":"自对弈","self-exploration-fit":"更新权重","self-exploration-rating":"实战评测","joint-rating":"联合确认赛","joint-mortal-luckyj-rating":"联合确认赛"};
+const phaseName = v => phaseNames[v] || v || "等待记录";
+const stamp = (v, day=false) => {
+  const d=new Date(v || NaN);
+  if (Number.isNaN(d.getTime())) return "暂无记录";
+  const opts={hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false,timeZone:"Asia/Hong_Kong"};
+  if(day) Object.assign(opts,{month:"2-digit",day:"2-digit"});
+  return new Intl.DateTimeFormat("zh-CN",opts).format(d);
+};
+function el(tag,text,cls) { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; }
+let state=null,page=0,loading=false;
+const stepLabels={done:"已完成",active:"进行中",waiting:"等待中",pending:"待开始",skipped:"已跳过",paused:"已暂停",error:"待恢复",unknown:"待核实"};
+function stageMode(data) {
+  if(controlAction==="pause" || controlState?.phase==="pausing")return "pausing";
+  if(controlAction==="resume" || controlState?.phase==="resuming")return "resuming";
+  if(controlState?.paused)return "paused";
+  const reset=Date.parse(controlState?.changed_at),sample=Date.parse(data.scheduler_at);
+  if(controlState?.phase==="running" && (data.pipeline?.paused || (num(reset) && (!num(sample)||sample<reset))))return "resuming";
+  if(data.pipeline?.paused)return "paused";
+  return "live";
+}
+function progressText(step) {
+  if(!num(step.done))return num(step.total)&&step.total>0?"计划 "+fmt(step.total)+(step.unit?" "+step.unit:""):"";
+  return fmt(step.done)+(num(step.total)&&step.total>0?" / "+fmt(step.total):"")+(step.unit?" "+step.unit:"");
+}
+function metric(box,label,value){
+  const group=el("div");
+  group.append(el("dt",label),el("dd",value));
+  box.append(group);
+}
+function machineResources(sample,mode,fresh,gpu,generation,changed) {
+  const box=$("machine-metrics"),time=$("machine-sample-time");
+  box.replaceChildren();
+  const last=Date.parse(gpu.window_at),age=Date.now()-last;
+  const meanReady=fresh && num(generation) && gpu.window_generation===generation && num(gpu.mean_pct) &&
+    num(age) && age>=-3000 && age<=95000 && num(gpu.window_span) && num(gpu.window_samples) &&
+    (!num(changed)||last-gpu.window_span*1000>=changed);
+  const note=$("machine-gpu-window"),notes=[];
+  if(meanReady)notes.push("整卡 "+fmt(gpu.window_span)+" 秒均值 "+fmt(gpu.mean_pct,1)+"%（"+fmt(gpu.window_samples)+" 次采样）");
+  if(num(gpu.target_pct))notes.push("GPU 目标 "+fmt(gpu.target_pct)+"%");
+  note.textContent=notes.join(" · ");
+  note.hidden=!notes.length;
+  if(!fresh){
+    time.textContent=mode==="paused"?"资源采样已暂停":mode==="pausing"?"正在暂停采样":mode==="resuming"?"等待恢复后的首次采样":
+      sample?.state==="stale"?"采样已过期 · "+stamp(sample.sampled_at,true):"暂无当前资源采样";
+    return;
+  }
+  time.textContent="整机采样 · "+stamp(sample.sampled_at);
+  const card=sample.gpu_name||"GPU";
+  metric(box,card.replace(/^NVIDIA (GeForce )?/,"")+" 整卡瞬时使用率",num(sample.gpu_utilization_pct)?fmt(sample.gpu_utilization_pct)+"%":"暂无读数");
+  metric(box,"整卡显存",num(sample.gpu_memory_used_mib)&&num(sample.gpu_memory_total_mib)?
+    fmt(sample.gpu_memory_used_mib/1024,1)+" / "+fmt(sample.gpu_memory_total_mib/1024,1)+" GiB":"暂无读数");
+  metric(box,"整机 CPU 使用率",num(sample.machine_cpu_pct)?fmt(sample.machine_cpu_pct,1)+"%":"暂无读数");
+}
+function stepResourceText(row,sample,fresh) {
+  if(row.state!=="active")return "";
+  if(!fresh)return "等待当前步骤资源采样";
+  const res=row.resource;
+  if(!res)return sample.process_sample_available?"本次采样尚未匹配本步骤进程":"本次未取得进程采样";
+  const parts=[];
+  if(num(res.cpu_cores))parts.push("CPU 约 "+fmt(res.cpu_cores,2)+" 个逻辑核");
+  if(num(res.gpu_processes))parts.push("GPU 计算进程 "+fmt(res.gpu_processes)+" 个");
+  if(num(res.processes))parts.push("共 "+fmt(res.processes)+" 个进程"+(res.native_processes>0?"（含 "+fmt(res.native_processes)+" 个牌局裁判）":""));
+  return parts.length?parts.join(" · "):"本次未取得进程读数";
+}
+function displayFlow(data) {
+  const flow=data.pipeline||{},steps=Array.isArray(flow.steps)?flow.steps:[],mode=stageMode(data);
+  const sample=flow.resource_sample||{},at=Date.parse(sample.sampled_at),changed=Date.parse(controlState?.changed_at);
+  const age=Date.now()-at;
+  const fresh=mode==="live" && sample.state==="fresh" && num(age) && age>=-3000 && age<=95000 && (!num(changed)||at>=changed);
+  const active=new Set(flow.current_ids||[]),curr=steps.filter(step=>active.has(step.id)),lead=$("flow-current"),list=$("step-list");
+  machineResources(sample,mode,fresh,data.gpu||{},flow.generation,changed);
+  lead.replaceChildren();
+  list.replaceChildren();
+  const generation=num(flow.generation)?"S"+flow.generation+" · ":"";
+  function effective(step){
+    if(!active.has(step.id) || mode==="live")return step.state;
+    return mode==="resuming"?"resuming":mode==="pausing"?"pausing":"paused";
+  }
+  const labels={...stepLabels,pausing:"暂停中",resuming:"等待读数"};
+  const completed=steps.filter(step=>step.state==="done").length;
+  const skipped=steps.filter(step=>step.state==="skipped").length;
+  $("step-count").textContent=steps.length?"已完成 "+completed+" / "+steps.length+" 步"+(skipped?" · 跳过 "+skipped+" 步":""):"";
+  $("flow-empty").hidden=steps.length>0;
+  $("step-columns").hidden=!steps.length;
+  if(!curr.length){
+    const title=el("h2",generation+(!steps.length?"等待训练流程记录":completed+skipped===steps.length?"本代流程已结束":"等待读取当前步骤"));
+    title.id="flow-title";lead.append(title);
+  }
+  curr.forEach((step,i)=>{
+    const block=el("div",undefined,"current-step"),kind=effective(step);
+    const head=el(i?"h3":"h2",generation+step.label);
+    if(!i)head.id="flow-title";
+    block.append(head);
+    const meta=el("p",undefined,"current-meta");
+    meta.append(el("strong",labels[kind]||"待核实"),document.createTextNode("第 "+(steps.indexOf(step)+1)+" / "+steps.length+" 步"));
+    const progress=progressText(step);
+    if(progress)meta.append(document.createTextNode(" · "+progress));
+    block.append(meta);
+    if(num(step.done) && num(step.total) && step.total>0){
+      const bar=el("progress");bar.max=step.total;bar.value=step.done;bar.setAttribute("aria-label",step.label+" · "+progress);block.append(bar);
+    }
+    const status=mode==="paused"?"训练已暂停，显示最近一次进度。":mode==="resuming"?"等待恢复后的调度记录。":mode==="pausing"?"正在停止本机训练进程。":step.detail;
+    if(status)block.append(el("p",status,"current-detail"));
+    if(step.planned_resources)block.append(el("p","执行方式 · "+step.planned_resources,"step-plan"));
+    if(mode==="live"){
+      const use=stepResourceText(step,sample,fresh);
+      if(use)block.append(el("p","本步实测 · "+use,"step-use"));
+    }
+    lead.append(block);
+  });
+  steps.forEach((step,i)=>{
+    const kind=effective(step),row=el("li");
+    row.dataset.state=kind;
+    if(active.has(step.id))row.setAttribute("aria-current","step");
+    const name=el("div",undefined,"step-name");
+    name.append(el("span",String(i+1).padStart(2,"0"),"step-number"),el("span",step.label));
+    row.append(name,el("span",labels[kind]||"待核实","step-state"),
+      el("span",progressText(step),"step-progress"),el("span",step.planned_resources||"","step-method"));
+    list.append(row);
+  });
+}
+function pairName(m,l){
+  return num(m)&&num(l)?"Mortal S"+m+" + LuckyJ S"+l:"暂缺配对记录";
+}
+function jointOverview(j,playable){
+  $("j-parent-label").textContent=j.locked?"本代冻结父模型":"计划使用的父模型";
+  $("j-parents").textContent=pairName(j.locked?j.mortal_parent:j.expected_mortal_parent,j.locked?j.luckyj_parent:j.expected_luckyj_parent);
+  const targets=[j.fit_target,j.validation_target,j.test_target];
+  const total=targets.every(num)?targets.reduce((a,b)=>a+b,0):null;
+  if(j.same_dataset_verified) $("j-corpus").textContent="两项训练收据已核对";
+  else if(j.corpus_ready) $("j-corpus").textContent="已封存，等待两项训练收据";
+  else if(num(j.settled)) $("j-corpus").textContent="已收 "+fmt(j.settled)+(num(total)?" / "+fmt(total):"")+" 墙";
+  else $("j-corpus").textContent="等待本代采集";
+  $("j-splits").textContent=num(total)?"训练 "+fmt(j.fit_target)+" · 验证 "+fmt(j.validation_target)+" · 测试 "+fmt(j.test_target)+" 墙":"";
+  $("j-playable").textContent=num(playable?.mortal_generation)&&num(playable?.luckyj_generation)?pairName(playable.mortal_generation,playable.luckyj_generation):"等待联合试玩验收";
+}
+function modelRecords(m,j){
+  $("m-updates").textContent=num(j.mortal_steps)?fmt(j.mortal_steps)+" 步":m.generation===j.generation&&num(m.updates)?fmt(m.updates)+" 步":"—";
+  $("l-roots").textContent=num(j.chow_opportunities)?fmt(j.chow_opportunities)+" 次":"—";
+  $("l-updates").textContent=num(j.changed)?fmt(j.changed)+" 次":"—";
+}
+function luckyResults(l){
+  const lanes=l.lanes||[],cur=lanes.at(-1)||{};
+  const best=[...lanes].reverse().find(x=>x.public_fields?.confirm?.sealed)||cur;
+  const base=best.generation===1?"同场 S0":"同场基础策略";
+  $("l-result-context").textContent=(num(best.generation)?"S"+best.generation+" · ":"")+"每把净分差 · 相对"+base;
+  const rows=$("l-results");rows.replaceChildren();
+  function evidence(title,f){
+    const row=el("div",undefined,"result-line");
+    row.append(el("b",title),el("strong",f?.sealed?signed(f.paired_net):f?"进行中":"待开赛"),
+      el("small",num(f?.walls)?fmt(f.walls)+" 墙"+(f.sealed?" · 已封存":""):"等待评测"),
+      el("small",f?.sealed?"95% 区间 "+ci(f.net_ci95):"尚无封存成绩"));
+    rows.append(row);
+  }
+  evidence("实时吃牌头 · 确认赛",best.public_fields?.confirm);
+  const search=best.fields||{};
+  evidence("完整搜索头 · "+(search.confirm?.sealed?"确认赛":"初评"),search.confirm?.sealed?search.confirm:search.dev);
+  $("playable").textContent=l.playable?"实时吃牌提示已通过 Windows 实机验收，可在 LuckyJ 试玩入口使用。":"实时吃牌提示正在等待试玩验收。";
+}
+function jointRatings(ratings,formal,comparisons){
+  const league=$("j-formal");
+  league.replaceChildren();
+  if(num(formal?.generation) && num(formal.elo)){
+    league.append(el("strong","S"+formal.generation+" · "+fmt(formal.elo,2)+" Elo"));
+    if(Array.isArray(formal.ci95) && formal.ci95.length===2 && formal.ci95.every(num)) league.append(el("span","95% 区间 "+ci(formal.ci95)));
+    if(formal.target_reached===true) league.append(el("span","已达到正式联赛目标"));
+  }else{
+    league.textContent="暂无入榜";
+  }
+  const rows=[...ratings].filter(r=>num(r.generation)).sort((a,b)=>b.generation-a.generation);
+  const byGeneration=new Map(comparisons.map(r=>[r.generation,r]));
+  $("j-details").hidden=!rows.length;
+  drawRows("j-rows",rows,[r=>"S"+r.generation,r=>{
+    const pair=byGeneration.get(r.generation);
+    return num(pair?.paired_mortal_new_elo)?signed(pair.new_elo-pair.paired_mortal_new_elo):"—";
+  },r=>signed(r.delta_net),r=>ci([r.low,r.high]),r=>fmt(r.walls)],"暂无联合确认赛。");
+}
+function confirmationRatings(scores){
+  const rows=[...(scores.generations||[])].sort((a,b)=>b.generation-a.generation);
+  const strategy=r=>r.strategy==="joint"?"Mortal + LuckyJ":"纯 Mortal";
+  const top=rows[0];
+  const method=scores.method||{};
+  const weighting=num(method.rank_weight)&&num(method.magnitude_weight)?
+    "评分计入本家与各对手的胜负（"+fmt(100*method.rank_weight)+"%）和净分差幅度（"+fmt(100*method.magnitude_weight)+"%）。":"评分同时计入胜负和净分差幅度。";
+  $("confirmation-method").textContent="每代对三家 G10 轮换四个座位，共 1,640 把。"+weighting;
+  $("j-empty").hidden=Boolean(top);
+  $("j-metrics").hidden=!top;
+  $("confirmation-details").hidden=!top;
+  $("j-rating-stage").textContent=top?"最近完成 S"+top.generation+" · "+strategy(top):"待复算";
+  if(top){
+    $("j-elo").textContent=fmt(top.new_elo,2);
+    $("j-net").textContent=signed(top.net_per_hand);
+    $("j-new-ci").textContent=top.new_ci95?"95% 区间 "+ci(top.new_ci95):"";
+  }
+  const waiting=(scores.pending||[]).map(r=>r.reason==="awaiting_seal"?"S"+r.generation+" 等待确认赛封存":
+    "S"+r.generation+" 等待确认赛完成"+(r.completed_walls>0?"（"+fmt(r.completed_walls)+"/410 副）":""));
+  for(const n of scores.invalid||[])waiting.push("S"+n+" 的结算记录正在核对");
+  $("confirmation-pending").textContent=waiting.join(" · ");
+  $("confirmation-pending").hidden=!waiting.length;
+  drawRows("confirmation-rows",rows,[r=>"S"+r.generation,strategy,r=>fmt(r.new_elo,2),
+    r=>ci(r.new_ci95),r=>signed(r.net_per_hand)],"尚无完整的确认赛成绩。");
+}
+const ns="http://www.w3.org/2000/svg";
+function vec(tag,attrs,text) {const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
+function chart(scores,m) {
+  const rows=(scores.generations||[]).filter(r=>num(r.new_elo)).slice(-12),box=$("chart"); box.replaceChildren();
+  const method=scores.method||{};
+  $("baseline").textContent=num(method.margin_anchor_elo)?
+    "G10 分差 Elo 校准分 "+fmt(method.margin_anchor_elo,2):"独立确认赛 · 对手为三家 G10";
+  if(!rows.length){
+    box.textContent="等待逐把结算复算。";
+    $("chart-foot").textContent="";
+    return;
+  }
+  const vals=rows.map(r=>r.new_elo);
+  const max=Math.ceil((Math.max(...vals)+1)/5)*5,min=Math.floor((Math.min(...vals)-1)/5)*5;
+  const W=Math.max(250,Math.min(540,box.clientWidth)),H=155,L=45,R=24,T=20,B=28;
+  const x=i=>rows.length===1?(W+L-R)/2:L+(rows[i].generation-rows[0].generation)*(W-L-R)/(rows.at(-1).generation-rows[0].generation);
+  const y=n=>T+(max-n)*(H-T-B)/(max-min);
+  const svg=vec("svg",{viewBox:"0 0 "+W+" "+H,"aria-hidden":"true"});
+  for(let j=0;j<3;j++){
+    const v=min+(max-min)*j/2, yy=y(v);
+    svg.append(vec("line",{x1:L,x2:W-R,y1:yy,y2:yy,stroke:"#dbe3d9","stroke-dasharray":"3 4"}),vec("text",{x:L-7,y:yy+4,"text-anchor":"end",fill:"#54665e","font-size":11},fmt(v,Number.isInteger(v)?0:1)));
+  }
+  const line=rows.map((r,i)=>(i>0&&rows[i-1].generation+1===r.generation?"L":"M")+x(i)+" "+y(r.new_elo)).join(" ");
+  svg.append(vec("path",{d:line,fill:"none",stroke:"#176646","stroke-width":2.3}));
+  rows.forEach((r,i)=>{
+    const c=vec("circle",{cx:x(i),cy:y(r.new_elo),r:3,fill:"#176646",stroke:"#fff","stroke-width":1});
+    c.append(vec("title",{},"S"+r.generation+" · 分差 Elo "+fmt(r.new_elo,2)));
+    svg.append(c);
+  });
+  const spacing=rows.length>1?x(1)-x(0):W;
+  const step=Math.max(1,Math.ceil(32/spacing));
+  rows.forEach((r,i)=>{
+    if(i===rows.length-1 || (i%step===0 && rows.length-1-i>=step))
+      svg.append(vec("text",{x:x(i),y:H-6,"text-anchor":"middle",fill:"#485d51","font-size":12},"S"+r.generation));
+  });
+  box.append(svg);
+  $("chart-foot").textContent="S1 至 S6 为纯 Mortal，S7 起为 Mortal + LuckyJ。"+(num(m.formal_elo)?"历史纯 Mortal 正式联赛 Elo "+fmt(m.formal_elo,2)+"。":"");
+}
+function drawRows(id,rows,columns,empty) {
+  const table=$(id);table.replaceChildren();
+  if(!rows.length){const tr=el("tr"),cell=el("td",empty);cell.colSpan=columns.length;tr.append(cell);table.append(tr);return;}
+  rows.forEach(r=>{const tr=el("tr");columns.forEach(fn=>tr.append(el("td",fn(r))));table.append(tr);});
+}
+function historyRows(){
+  if(!state)return;
+  const cutoff=Date.parse(state.as_of)-Number($("period").value)*3600000;
+  const rows=(state.history||[]).filter(r=>Date.parse(r.time)>=cutoff).sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
+  const size=8,pages=Math.max(1,Math.ceil(rows.length/size));page=Math.min(page,pages-1);
+  drawRows("history-rows",rows.slice(page*size,(page+1)*size),[
+    r=>stamp(r.time,true),r=>num(r.joint_generation)?"S"+r.joint_generation:"—",r=>fmt(r.joint_walls),
+    r=>num(r.generation)?"S"+r.generation+" · "+phaseName(r.phase):"—",r=>fmt(r.settled_walls),r=>fmt(r.updates),
+    r=>num(r.gpu_pct)?fmt(r.gpu_pct)+"%":"—",r=>fmt(r.cores),
+    r=>!num(r.joint_generation)&&num(r.lucky_generation)?"S"+r.lucky_generation+" · "+fmt(r.fit_roots)+" 个":"—"
+  ],"这个时段尚无采样记录。");
+  $("page-info").textContent=rows.length+" 条记录 · 第 "+(page+1)+" / "+pages+" 页";$("prev").disabled=page===0;$("next").disabled=page>=pages-1;
+}
+function paint(d){
+  const m=d.mortal||{},l=d.lucky||{},r=d.ratings||[],j=d.joint||{};
+  const scores=d.confirmation_scores||{},comparisons=scores.generations||[];
+  displayFlow(d);jointOverview(j,d.playable_pair);modelRecords(m,j);luckyResults(l);
+  confirmationRatings(scores);jointRatings(d.joint_ratings||[],d.joint_formal,comparisons);chart(scores,m);
+  drawRows("score-rows",[...r].reverse(),[v=>"S"+v.generation,v=>signed(v.net),v=>signed(v.paired_net),v=>ci(v.paired_net_ci95),v=>fmt(v.walls)],"尚无独立确认赛。");
+  historyRows();paintWarnings(d);
+}
+function paintWarnings(d){
+  const l=d.lucky||{},held=trainingSnapshotOnHold();
+  $("sample-cadence").textContent=held?"采样与存档已暂停":"每分钟更新 · 每 10 分钟存档";
+  $("clock").textContent=(held?"上次调度检查 ":"调度器最近检查 ")+stamp(d.scheduler_at,true)+"  ·  北京时间";
+  const warnings=[...(d.errors||[])];
+  if(!held && (!d.scheduler_at || Date.now()-Date.parse(d.scheduler_at)>6*60000) && !warnings.some(v=>v.includes("调度器")))warnings.push("本机调度记录未更新，页面保留最近一次结果。");
+  if(!held && !d.joint?.local_cuda && (!l.sampled_at || Date.now()-Date.parse(l.sampled_at)>15*60000) && !warnings.some(v=>v.includes("π")))warnings.push("π 采样已延迟。");
+  $("notice").textContent=[...new Set(warnings)].join(" \n");$("notice").hidden=!warnings.length;
+}
+async function refreshPublicLink() {
+  const box = $("public-url");
+  try {
+    const response = await dashboardFetch("/api/public-access", {cache:"no-store", signal:AbortSignal.timeout(3000)});
+    const info = await response.json();
+    if (!response.ok || !info.url) throw Error();
+    const link = el("a", info.url);
+    link.href = info.url;
+    box.replaceChildren(document.createTextNode("外网入口  "), link);
+    $("copy-public-link").hidden=false;
+  } catch {
+    box.textContent = "外网入口尚未连接";
+    $("copy-public-link").hidden=true;
+    $("copy-status").textContent="";
+  }
+  $("public-access").hidden = false;
+}
+async function copyPublicLink(){
+  const link=$("public-url").querySelector("a");
+  if(!link)return;
+  const message=$("copy-status");
+  try{
+    await navigator.clipboard.writeText(link.href);
+    message.textContent="公网链接已复制。";
+  }catch{
+    message.textContent="可从上方的外网入口手动复制链接。";
+  }
+}
+async function refresh(){
+  void readControl();
+  if(loading)return;loading=true;$("refresh").disabled=true;
+  void refreshPublicLink();
+  try{const response=await dashboardFetch("/api/status",{cache:"no-store",signal:AbortSignal.timeout(25000)});if(!response.ok)throw Error();const result=await response.json();state=result;paint(result);}
+  catch{ $("notice").hidden=false;$("notice").textContent=state?"刷新失败，当前显示上次成功读取的数据。一分钟后将重试。":"无法读取本机训练记录，一分钟后将重试。"; }
+  finally{loading=false;$("refresh").disabled=false;}
+}
+$("refresh").addEventListener("click",refresh);
+$("control-pause").addEventListener("click",()=>changeControl("pause"));
+$("control-resume").addEventListener("click",()=>changeControl("resume"));
+$("copy-public-link").addEventListener("click",copyPublicLink);
+$("period").addEventListener("change",()=>{page=0;historyRows();});
+$("prev").addEventListener("click",()=>{if(page>0)page--;historyRows();});
+$("next").addEventListener("click",()=>{page++;historyRows();});
+refresh();setInterval(()=>{if(!document.hidden)refresh();},60000);
+window.addEventListener("resize",()=>{if(state)chart(state.confirmation_scores||{},state.mortal||{});});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});

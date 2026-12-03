@@ -1,1 +1,66 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安庆麻将训练看板</title></head><body><main><h1>安庆麻将训练看板</h1><p>固定入口正在连接训练看板，请稍后刷新。</p></main></body></html>
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css"><script type="module" src="./ui.js"></script></head>
+<body>
+<header class="top"><div class="shell top-inner">
+  <a class="brand" href="#overview"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将<span class="brand-div"></span><span class="brand-sub">训练看板</span></a>
+  <nav aria-label="页面导航"><a href="#overview">总览</a><a href="#ratings">实战评分</a><a href="#history">采样记录</a></nav>
+</div></header>
+<main class="shell">
+  <section id="overview" aria-labelledby="title">
+    <div class="intro"><div><h1 id="title">联合训练进展</h1><p class="subtitle" id="clock">正在读取本机训练记录…</p><p class="subtitle" id="connection-route" role="status"></p></div>
+    <button id="refresh" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 8a7 7 0 0 1 11.7-2L20 9M4 15l2.8 3a7 7 0 0 0 11.6-2"/></svg><span>立即刷新</span></button></div>
+    <div class="training-control" aria-labelledby="control-heading">
+      <div class="control-copy"><h2 id="control-heading">本地训练</h2><span id="control-status" role="status">正在读取状态…</span></div>
+      <div class="control-actions" role="group" aria-label="本地训练操作">
+        <button type="button" id="control-pause" disabled>暂停</button>
+        <button type="button" id="control-resume" disabled>继续</button>
+      </div>
+      <p id="control-detail" role="status" hidden></p>
+    </div>
+    <div id="notice" role="status" hidden></div>
+    <article class="training-flow" aria-labelledby="flow-title">
+      <div class="flow-lead">
+        <div id="flow-current" aria-live="polite"><h2 id="flow-title">正在读取训练步骤…</h2></div>
+        <div class="machine-sample" aria-labelledby="machine-heading"><h3 id="machine-heading">本机资源</h3>
+          <p id="machine-sample-time">等待采样</p><dl id="machine-metrics"></dl><p id="machine-gpu-window" hidden></p></div>
+      </div>
+      <div class="step-heading"><h3>本代训练步骤</h3><span id="step-count"></span></div>
+      <div id="step-columns" class="step-columns" aria-hidden="true" hidden><span>步骤</span><span>状态</span><span>进度</span><span>执行方式</span></div>
+      <ol id="step-list" class="step-list" aria-label="本代训练步骤"></ol>
+      <p id="flow-empty" class="help">等待本代调度记录。</p>
+    </article>
+    <details class="model-receipts"><summary>本代牌墙与模型记录</summary>
+      <dl class="model-records">
+        <div><dt id="j-parent-label">训练父模型</dt><dd id="j-parents">—</dd></div>
+        <div><dt>同批自对弈牌墙</dt><dd id="j-corpus">—</dd><small id="j-splits"></small></div>
+        <div><dt>已验收试玩配对</dt><dd id="j-playable">—</dd></div>
+        <div><dt>Mortal 本代权重更新</dt><dd id="m-updates">—</dd></div>
+        <div><dt>联合自对弈可吃牌次数</dt><dd id="l-roots">—</dd></div>
+        <div><dt>LuckyJ 改变首选次数</dt><dd id="l-updates">—</dd></div>
+      </dl>
+    </details>
+  </section>
+  <section id="ratings" aria-labelledby="ratings-title"><div class="section-head"><h2 id="ratings-title">实战评分</h2><p id="target">正式联赛目标 <b>3,000</b> Elo</p></div>
+    <article class="joint-results" aria-labelledby="j-results-title"><div class="title-line"><h3 id="j-results-title">410 副确认赛 · 分差 Elo</h3><span class="result-stage" id="j-rating-stage">等待读取</span></div>
+      <p class="help" id="confirmation-method">每代对三家 G10 轮换四个座位，共 1,640 把。</p>
+      <p class="joint-empty" id="j-empty">等待逐把结算完成复算。</p>
+      <dl class="rating-stats" id="j-metrics" hidden><div><dt>分差 Elo</dt><dd id="j-elo">—</dd><small id="j-new-ci"></small></div><div><dt>每把净分</dt><dd id="j-net">—</dd></div></dl>
+      <p class="help" id="confirmation-pending" hidden></p>
+      <details id="confirmation-details" hidden open><summary>历代 410 副确认赛</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>策略</th><th>分差 Elo</th><th>Elo 95% 区间</th><th>每把净分</th></tr></thead><tbody id="confirmation-rows"></tbody></table></div></details>
+      <details id="j-details" hidden><summary>联合策略与同代纯 Mortal 的同墙对照</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>分差 Elo 差值</th><th>每把净分差</th><th>净分差 95% 区间</th><th>确认牌墙</th></tr></thead><tbody id="j-rows"></tbody></table></div></details>
+      <div class="joint-league"><h4>联合策略正式双向联赛</h4><p id="j-formal">暂无入榜</p></div>
+    </article>
+    <div class="evidence">
+      <article class="chart-panel"><div class="title-line"><h3>历代分差 Elo 走势</h3></div>
+      <p class="help" id="baseline">独立确认赛 · 对手为三家 G10</p><div id="chart" role="img" aria-label="历代确认赛分差 Elo 走势"></div>
+      <div class="chart-foot" id="chart-foot">等待已封存的确认赛成绩</div></article>
+      <article class="results-panel"><div class="title-line"><h3>LuckyJ 对照结果</h3></div><p class="help" id="l-result-context">同墙换座 · 相对同场基础策略</p><div id="l-results"></div>
+      <p class="chart-foot" id="playable"></p></article>
+    </div>
+    <details id="score-details"><summary>早期纯 Mortal 与 G4 的同墙对照</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>每把净分</th><th>较 G4 每把净分</th><th>净分差 95% 区间</th><th>牌墙</th></tr></thead><tbody id="score-rows"></tbody></table></div></details>
+  </section>
+  <section id="history" aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">采样记录</h2><label class="period">时间范围 <select id="period"><option value="3">近 3 小时</option><option value="12">近 12 小时</option><option value="24" selected>近 24 小时</option></select></label></div>
+  <div class="history-wrap"><div class="table-scroll"><table><thead><tr><th>采样时间</th><th>联合代次</th><th>同批已收墙</th><th>Mortal 阶段</th><th>Mortal 已收墙</th><th>权重更新</th><th>GPU 使用率</th><th>历史 π 用核</th><th>早期 LuckyJ 训练局面</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+  <div class="pager"><span id="page-info">等待记录</span><div><button type="button" id="prev">上一页</button><button type="button" id="next">下一页</button></div></div></div></section>
+  <footer><span>安庆麻将 · 训练看板</span><div id="public-access" hidden><span id="public-url"></span><button type="button" id="copy-public-link" hidden>复制公网链接</button><span id="copy-status" role="status"></span></div><span id="sample-cadence">每分钟更新 · 每 10 分钟存档</span></footer>
+</main></body></html>
