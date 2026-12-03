@@ -1,16 +1,6 @@
-import { createDashboardFetch } from "./routes.js";
-let routeStorage;
-try { routeStorage = window.localStorage; } catch {}
-const dashboardFetch = createDashboardFetch({
-  storage: routeStorage,
-  initialRoutes: null,
-  onStatusRoute(route) {
-    document.getElementById("connection-route").textContent = route === "primary" ? "当前线路 · 主线路"
-      : route === "standby" ? "当前线路 · 备用线路" : "主、备线路暂时无法连接，等待自动重试。";
-  }
-});
+export function mountDashboard(root, dashboardFetch, signal) {
 "use strict";
-const $ = id => document.getElementById(id);
+const $ = id => root.querySelector("#"+id);
 const loopback = ["127.0.0.1","localhost","[::1]"].includes(location.hostname);
 if(location.hash.startsWith("#control="))history.replaceState(null,"",location.pathname+location.search);
 const controlLabels={running:"调度已开启",pausing:"正在暂停",paused:"已暂停",resuming:"正在恢复",error:"操作未完成"};
@@ -41,7 +31,7 @@ function applyControl(info){
   paintControl();
   if(state){displayFlow(state);if(wasHeld!==trainingSnapshotOnHold())paintWarnings(state);}
   clearTimeout(controlTimer);
-  if(["pausing","resuming"].includes(info.phase) && !document.hidden)controlTimer=setTimeout(()=>readControl(),1800);
+  if(!signal.aborted && ["pausing","resuming"].includes(info.phase) && !document.hidden)controlTimer=setTimeout(()=>readControl(),1800);
 }
 async function readControl(keepMessage=false){
   if(controlAction)return;
@@ -406,6 +396,9 @@ $("copy-public-link").addEventListener("click",copyPublicLink);
 $("period").addEventListener("change",()=>{page=0;historyRows();});
 $("prev").addEventListener("click",()=>{if(page>0)page--;historyRows();});
 $("next").addEventListener("click",()=>{page++;historyRows();});
-refresh();setInterval(()=>{if(!document.hidden)refresh();},60000);
-window.addEventListener("resize",()=>{if(state)chart(state.confirmation_scores||{},state.mortal||{});});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});
+refresh();const interval=setInterval(()=>{if(!document.hidden)refresh();},60000);
+window.addEventListener("resize",()=>{if(state)chart(state.confirmation_scores||{},state.mortal||{});},{signal});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();},{signal});
+
+signal.addEventListener("abort",()=>{clearInterval(interval);clearTimeout(controlTimer);state=null;},{once:true});
+}

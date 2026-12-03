@@ -3,7 +3,7 @@ const rawManifest = "https://raw.githubusercontent.com/ZhangTao-SJTU/aqmj-traini
 const apiManifest = "https://api.github.com/repos/ZhangTao-SJTU/aqmj-training-dashboard/contents/routes.json?ref=routes";
 const mainHost = /^[a-z0-9-]+\.trycloudflare\.com$/;
 const standbyHost = /^(?:[a-z0-9-]+\.)+(?:pinggy(?:-free)?\.link|pinggy\.online|pinggy\.io|lhr\.life|localhost\.run)$/;
-const cacheKey = "aqmj-training-dashboard:routes:v1";
+const day = 24 * 60 * 60 * 1000;
 
 function tunnelUrl(value, hosts) {
   if (value === null) return null;
@@ -28,119 +28,139 @@ function isControl(info) {
     typeof info.paused === "boolean" && typeof info.can_control === "boolean";
 }
 
-export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThis), storage, initialRoutes, onStatusRoute = () => {} } = {}) {
-  let routes, published = 0, rawAttempt = -Infinity, apiAttempt = -Infinity, rawPending, apiPending;
-  let apiRead = -Infinity;
-  try {
-    const cached = JSON.parse(storage?.getItem(cacheKey));
-    if (Date.now() - cached.saved < 24 * 60 * 60 * 1000) {
-      routes = validRoutes(cached.routes);
-      published = Number(cached.published) || 0;
-    }
-  } catch {}
-  if (!routes && initialRoutes) routes = validRoutes(initialRoutes);
+export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThis), getToken = () => null,
+  onUnauthorized = () => {}, onStatusRoute = () => {} } = {}) {
+  let routes, checked = -Infinity, published = -Infinity;
+  const pending = new Map();
+  const nextAttempt = new Map();
 
-  function remember(data, viaAPI) {
-    const validated = validRoutes(data);
-    const stamp = Date.parse(data.updated_at) || 0;
-    if (routes && ((stamp && stamp < published) || (!viaAPI && !stamp && Date.now() - apiRead < 120000))) return routes;
-    routes = validated;
-    published = stamp;
-    if (viaAPI) apiRead = Date.now();
-    try { storage?.setItem(cacheKey, JSON.stringify({ routes, published, saved: Date.now() })); } catch {}
-    return routes;
+  // Only use addresses obtained from the publisher during this page session. Old localStorage
+  // or a URL embedded at build time is insufficient to identify the recipient of a credential.
+  function recentRoutes() {
+    return Date.now() - checked < 120000 && Date.now() - published <= day + 60 * 60 * 1000 ? routes : null;
   }
 
-  // Browsers on the same page share lookups across simultaneous control/status refreshes.
-  async function lookup(viaAPI) {
+  function lookup(fresh) {
     const now = Date.now();
-    if (viaAPI && apiPending) return apiPending;
-    if (!viaAPI && rawPending) return rawPending;
-    if (now - (viaAPI ? apiAttempt : rawAttempt) < (viaAPI ? 120000 : 45000)) return routes;
+    if (pending.has(fresh)) return pending.get(fresh);
+    if (now < nextAttempt.get(fresh)) return Promise.resolve(recentRoutes());
+    nextAttempt.set(fresh, now + (fresh ? 120000 : 45000));
     const task = async () => {
-      const response = await fetcher(viaAPI ? apiManifest + "&v=" + Math.floor(now / 120000) : rawManifest,
-        { mode: "cors", credentials: "omit", redirect: "error", signal: timeout(3200),
-          cache: viaAPI ? "no-store" : "default",
-          headers: viaAPI ? { Accept: "application/vnd.github.raw+json" } : {} });
-      if (!response.ok) throw Error("Manifest unavailable");
-      const manifest = await response.json();
-      return remember(manifest, viaAPI);
+      const bucket = Math.floor(now / (fresh ? 120000 : 45000));
+      const endpoint = fresh ? apiManifest + "&v=" + bucket : rawManifest + "?v=" + bucket;
+      const res = await fetcher(endpoint, { mode: "cors", credentials: "omit", redirect: "error", cache: "no-store",
+        signal: timeout(3200), headers: fresh ? { Accept: "application/vnd.github.raw+json" } : {} });
+      if (!res.ok) throw Error("Manifest unavailable");
+      const data = await res.json();
+      const stamp = Date.parse(data.updated_at);
+      if (!Number.isFinite(stamp) || now - stamp > day + 60 * 60 * 1000 || stamp - now > 5 * 60000) {
+        throw Error("Outdated route registration");
+      }
+      if (stamp >= published) {
+        routes = validRoutes(data);
+        published = stamp;
+        checked = Date.now();
+      }
+      return recentRoutes();
     };
-    if (viaAPI) {
-      apiAttempt = now;
-      apiPending = task().catch(() => routes).finally(() => { apiPending = null; });
-      return apiPending;
-    }
-    rawAttempt = now;
-    rawPending = task().catch(() => routes).finally(() => { rawPending = null; });
-    return rawPending;
+    const result = task().catch(() => recentRoutes()).finally(() => pending.delete(fresh));
+    pending.set(fresh, result);
+    return result;
   }
 
-  async function read(url, role, path, parent) {
-    const res = await fetcher(url + path, { mode: "cors", credentials: "omit", redirect: "error", cache: "no-store",
-      signal: timeout(role === "primary" ? 3200 : 3900, parent),
-      headers: role === "standby" ? { "X-Pinggy-No-Screen": "1" } : {} });
+  function unauthorized(token) {
+    if (getToken() === token) onUnauthorized();
+    return Response.json({ error: "请先登录训练看板。" }, {status:401});
+  }
+
+  async function read(url, role, path, token, parent) {
+    const headers = role === "standby" ? { "X-Pinggy-No-Screen": "1" } : {};
+    if (token) headers.Authorization = "Bearer " + token;
+    const res = await fetcher(url + path, {mode:"cors",credentials:"omit",redirect:"error",cache:"no-store",
+      signal:timeout(role === "primary" ? 3200 : 3900, parent),headers});
+    if (res.status === 401 && token) return { expired:true };
     if (!res.ok) throw Error("Tunnel unavailable");
     const data = await res.json();
-    const valid = path === "/api/local-control" ? isControl(data) :
-      typeof data?.as_of === "string" && Array.isArray(data.pipeline?.steps);
+    const valid = path === "/api/health" ? data?.service === "aqmj-training-dashboard" :
+      path === "/api/local-control" ? isControl(data) : typeof data?.as_of === "string" && Array.isArray(data.pipeline?.steps);
     if (!valid) throw Error("Invalid dashboard data");
-    return data;
+    return { data };
+  }
+
+  async function sendOnce(url, role, path, payload, token, parent) {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    if (path === "/api/local-control") headers["X-AQMJ-Control"] = "1";
+    if (role === "standby") headers["X-Pinggy-No-Screen"] = "1";
+    try {
+      const res = await fetcher(url + path, {method:"POST",mode:"cors",credentials:"omit",redirect:"error",
+        cache:"no-store",headers,body:JSON.stringify(payload),signal:timeout(7000,parent)});
+      if (res.status === 401 && token) return unauthorized(token);
+      const receipt = await res.json();
+      if (res.ok) {
+        const valid = path === "/api/login" ? typeof receipt?.token === "string" && receipt.token.length > 0 &&
+          Number.isFinite(receipt.expires_in) && receipt.expires_in > 0 :
+          path === "/api/logout" ? receipt?.ok === true : isControl(receipt);
+        if (!valid) throw Error("Invalid response");
+      }
+      const retry = res.headers.get("Retry-After");
+      return Response.json(receipt, {status:res.status,headers:retry ? {"Retry-After":retry} : {}});
+    } catch {
+      // A lost reply does not establish that a submitted password or control command failed.
+      return Response.json({error:"请求的结果尚未确认，请稍后重试。"}, {status:502});
+    }
   }
 
   return async function dashboardFetch(path, init = {}) {
     const method = (init.method || "GET").toUpperCase();
     if (path === "/api/public-access" && method === "GET") return Response.json({ url: bookmark });
-    const write = method === "POST" && path === "/api/local-control";
-    if (!["/api/status","/api/local-control"].includes(path) || (!write && method !== "GET"))
+    const login = path === "/api/login" && method === "POST";
+    const logout = path === "/api/logout" && method === "POST";
+    const control = path === "/api/local-control";
+    const write = method === "POST";
+    if (!(login || logout || (control && (write || method === "GET")) || (path === "/api/status" && method === "GET")))
       throw Error("Unexpected dashboard request");
+    const token = login ? null : getToken();
+    if (!login && !token) return unauthorized(token);
     let payload;
     if (write) {
-      payload = JSON.parse(init.body);
-      if (!["pause","resume"].includes(payload?.action) || Object.keys(payload).length !== 1) throw Error("Invalid command");
+      payload = JSON.parse(init.body || "{}");
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw Error("Invalid request");
+      const keys = Object.keys(payload).join(",");
+      if (login && (keys !== "password" || typeof payload.password !== "string" || !payload.password.length)) throw Error("请输入访问密码。");
+      if (logout && keys) throw Error("Invalid logout");
+      if (control && (keys !== "action" || !["pause","resume"].includes(payload.action))) throw Error("Invalid command");
     }
 
     const tried = new Set();
     let readOnly;
-    async function attempt(current) {
+    for (const fresh of [false,true]) {
+      const current = await lookup(fresh);
       for (const role of ["primary","standby"]) {
         const url = current?.[role];
         if (!url || tried.has(url)) continue;
         tried.add(url);
         init.signal?.throwIfAborted();
-        let info;
-        try { info = await read(url, role, path, init.signal); } catch { continue; }
-        if (path === "/api/local-control" && !info.can_control) {
-          if (!write) readOnly = info;
+        let found;
+        try {
+          const health = login || logout;
+          found = await read(url,role,health ? "/api/health" : path,health ? null : token,init.signal);
+        } catch { continue; }
+        if (found.expired) return unauthorized(token);
+        if (control && !found.data.can_control) {
+          if (!write) readOnly = found.data;
           continue;
         }
         if (!write) {
           if (path === "/api/status") onStatusRoute(role);
-          return Response.json(info);
+          return Response.json(found.data);
         }
-        // After this point the command may have been accepted. A lost reply must not trigger a second POST.
         init.signal?.throwIfAborted();
-        const headers = { "Content-Type": "application/json", "X-AQMJ-Control": "1" };
-        if (role === "standby") headers["X-Pinggy-No-Screen"] = "1";
-        try {
-          const response = await fetcher(url + path, { method: "POST", mode: "cors", credentials: "omit",
-            redirect: "error", headers, body: JSON.stringify({ action: payload.action }), signal: timeout(7000, init.signal) });
-          const receipt = await response.json();
-          if (response.ok && !isControl(receipt)) throw Error();
-          return Response.json(receipt, { status: response.status });
-        } catch {
-          return Response.json({ error: "控制请求的结果尚未确认，请刷新后查看实际状态。" }, { status: 502 });
-        }
+        return sendOnce(url,role,path,payload,token,init.signal);
       }
     }
-    // The saved URLs can work immediately even if raw.githubusercontent.com responds slowly.
-    const raw = lookup(false);
-    let result = await attempt(routes);
-    if (!result) result = await attempt(await raw);
-    if (!result) result = await attempt(await lookup(true));
-    if (result) return result;
     if (readOnly) return Response.json(readOnly);
     if (path === "/api/status") onStatusRoute(null);
-    throw Error("暂时连不上本机看板，页面将自动重试。");
+    throw Error("暂时连不上本机看板，请稍后重试。");
   };
 }

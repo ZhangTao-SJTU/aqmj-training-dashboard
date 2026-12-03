@@ -953,3 +953,53 @@ footer {
   .training-control { gap: 6px 10px; margin-bottom: 12px; }
   .control-actions button { min-height: 44px; min-width: 52px; padding-inline: 10px; }
 }
+
+#access-screen {
+  min-height: 85vh;
+  min-height: 85svh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+#access-screen[hidden] { display: none; }
+#access-form { width: min(100%, 330px); }
+#access-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: clamp(22px, 5.7vw, 28px);
+  letter-spacing: -.035em;
+  margin: 0 0 30px;
+}
+#access-form label { display: block; font-weight: 600; margin-bottom: 7px; }
+#access-password, #access-submit {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #83958a;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font: inherit;
+}
+#access-password {
+  color: var(--ink);
+  background: var(--panel);
+}
+#access-password:focus-visible { outline: 3px solid #97722d; outline-offset: 3px; }
+#access-submit {
+  margin-top: 14px;
+  font-weight: 650;
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+#access-submit:hover:enabled { background: #12563f; }
+#access-message { color: var(--muted); min-height: 1.6em; margin: 10px 0 0; }
+#dashboard-logout { min-height: 40px; padding: 7px 12px; font-size: 14px; white-space: nowrap; }
+.top-inner nav { margin-left: auto; }
+@media (max-width: 490px) {
+  .top-inner { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding-top: 7px; }
+  #dashboard-logout { grid-column: 2; grid-row: 1; }
+  .top-inner nav { grid-row: 2; grid-column: 1 / -1; margin: 0; }
+  .top-inner nav a { padding-block: 8px; }
+}

@@ -1,9 +1,19 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css"><script type="module" src="./ui.js"></script></head>
-<body>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=2cb20d5a1f68157e"><script type="module" src="./access.js?v=5dfd0a3310977374"></script></head>
+<body><main id="access-screen">
+  <form id="access-form" method="post" aria-labelledby="access-title">
+    <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
+    <label for="access-password">访问密码</label>
+    <input id="access-password" type="password" inputmode="text" autocomplete="current-password" required>
+    <button id="access-submit" type="submit" disabled>进入看板</button>
+    <p id="access-message" role="status" aria-live="polite"></p>
+    <noscript>请启用 JavaScript 后访问看板。</noscript>
+  </form>
+</main>
+<template id="board-template">
 <header class="top"><div class="shell top-inner">
   <a class="brand" href="#overview"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将<span class="brand-div"></span><span class="brand-sub">训练看板</span></a>
-  <nav aria-label="页面导航"><a href="#overview">总览</a><a href="#ratings">实战评分</a><a href="#history">采样记录</a></nav>
+  <nav aria-label="页面导航"><a href="#overview">总览</a><a href="#ratings">实战评分</a><a href="#history">采样记录</a></nav><button type="button" id="dashboard-logout">退出登录</button>
 </div></header>
 <main class="shell">
   <section id="overview" aria-labelledby="title">
@@ -63,4 +73,5 @@
   <div class="history-wrap"><div class="table-scroll"><table><thead><tr><th>采样时间</th><th>联合代次</th><th>同批已收墙</th><th>Mortal 阶段</th><th>Mortal 已收墙</th><th>权重更新</th><th>GPU 使用率</th><th>历史 π 用核</th><th>早期 LuckyJ 训练局面</th></tr></thead><tbody id="history-rows"></tbody></table></div>
   <div class="pager"><span id="page-info">等待记录</span><div><button type="button" id="prev">上一页</button><button type="button" id="next">下一页</button></div></div></div></section>
   <footer><span>安庆麻将 · 训练看板</span><div id="public-access" hidden><span id="public-url"></span><button type="button" id="copy-public-link" hidden>复制公网链接</button><span id="copy-status" role="status"></span></div><span id="sample-cadence">每分钟更新 · 每 10 分钟存档</span></footer>
-</main></body></html>
+</main>
+</template></body></html>
