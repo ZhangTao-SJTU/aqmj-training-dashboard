@@ -1,1 +1,5 @@
-{"primary":null,"standby":null}
+{
+  "primary": "https://refurbished-hartford-quarterly-blake.trycloudflare.com/",
+  "standby": "https://fqcyt-45-62-172-31.run.pinggy-free.link/",
+  "updated_at": "2026-12-03T11:36:53+00:00"
+}
