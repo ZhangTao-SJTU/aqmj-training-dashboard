@@ -1,4 +1,4 @@
-import {createDashboardFetch} from "./routes.js?v=31e775cdd0cfd743";
+import {createDashboardFetch} from "./routes.js?v=4a30652872a1826d";
 
 const screen = document.getElementById("access-screen");
 const form = document.getElementById("access-form");

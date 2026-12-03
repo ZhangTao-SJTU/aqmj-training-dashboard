@@ -76,8 +76,10 @@ export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThi
   async function read(url, role, path, token, parent) {
     const headers = role === "standby" ? { "X-Pinggy-No-Screen": "1" } : {};
     if (token) headers.Authorization = "Bearer " + token;
+    // Browsers preflight bearer requests. Include that round trip as well as the actual read.
+    const budget = token ? 7000 : role === "primary" ? 3200 : 3900;
     const res = await fetcher(url + path, {mode:"cors",credentials:"omit",redirect:"error",cache:"no-store",
-      signal:timeout(role === "primary" ? 3200 : 3900, parent),headers});
+      signal:timeout(budget, parent),headers});
     if (res.status === 401 && token) return { expired:true };
     if (!res.ok) throw Error("Tunnel unavailable");
     const data = await res.json();
