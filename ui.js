@@ -26,12 +26,16 @@ function paintControl(){
 function applyControl(info){
   if(!Object.hasOwn(controlLabels,info?.phase) || typeof info.paused!=="boolean" || typeof info.can_control!=="boolean")
     throw Error("控制状态暂不可用。");
-  const wasHeld=trainingSnapshotOnHold();
+  const previous=controlState;
   controlState=info;
   paintControl();
-  if(state){displayFlow(state);if(wasHeld!==trainingSnapshotOnHold())paintWarnings(state);}
+  if(state){displayFlow(state);paintWarnings(state);}
   clearTimeout(controlTimer);
   if(!signal.aborted && ["pausing","resuming"].includes(info.phase) && !document.hidden)controlTimer=setTimeout(()=>readControl(),1800);
+  else if(previous && (previous.phase!==info.phase || previous.changed_at!==info.changed_at)){
+    if(loading)refreshAfterLoad=true;
+    else void refresh();
+  }
 }
 async function readControl(keepMessage=false){
   if(controlAction)return;
@@ -78,6 +82,7 @@ const fmt = (v, digits=0) => num(v) ? v.toLocaleString("zh-CN", {minimumFraction
 const signed = (v, digits=2) => num(v) ? (v>0?"+":"")+fmt(v,digits) : "—";
 const ci = (v,digits=2) => Array.isArray(v) && v.length===2 ? v.map(x=>fmt(x,digits)).join(" 至 ") : "—";
 const phaseNames = {training:"更新权重",fitting:"更新权重",encoding:"编码样本",checking:"核对牌墙",collecting:"自对弈",rating:"实战评测",dev:"初评",confirm:"独立确认",waiting:"等待调度",finished:"已完成",complete:"数据已收齐",interrupted:"运行中断",receiving:"接收数据",importing:"导入数据",loading:"加载模型","self-exploration-data":"自对弈","self-exploration-fit":"更新权重","self-exploration-rating":"实战评测","joint-rating":"联合确认赛","joint-mortal-luckyj-rating":"联合确认赛"};
+Object.assign(phaseNames, {"paired-actions":"备选动作同墙续打","parent-bootstrap":"起始父模型同墙选拔","parent-selection":"下一代父模型同墙选拔"});
 const phaseName = v => phaseNames[v] || v || "等待记录";
 const stamp = (v, day=false) => {
   const d=new Date(v || NaN);
@@ -87,14 +92,20 @@ const stamp = (v, day=false) => {
   return new Intl.DateTimeFormat("zh-CN",opts).format(d);
 };
 function el(tag,text,cls) { const n=document.createElement(tag); if(text!==undefined)n.textContent=text; if(cls)n.className=cls; return n; }
-let state=null,page=0,loading=false;
+let state=null,page=0,loading=false,refreshAfterLoad=false;
 const stepLabels={done:"已完成",active:"进行中",waiting:"等待中",pending:"待开始",skipped:"已跳过",paused:"已暂停",error:"待恢复",unknown:"待核实"};
 function stageMode(data) {
-  if(controlAction==="pause" || controlState?.phase==="pausing")return "pausing";
-  if(controlAction==="resume" || controlState?.phase==="resuming")return "resuming";
-  if(controlState?.paused)return "paused";
-  const reset=Date.parse(controlState?.changed_at),sample=Date.parse(data.scheduler_at);
-  if(controlState?.phase==="running" && (data.pipeline?.paused || (num(reset) && (!num(sample)||sample<reset))))return "resuming";
+  if(controlAction==="pause")return "pausing";
+  if(controlAction==="resume")return "resuming";
+  const reset=Date.parse(controlState?.changed_at),observed=Date.parse(data.control_changed_at),sample=Date.parse(data.scheduler_at);
+  if(!num(observed) || (num(reset) && reset>=observed)){
+    if(controlState?.phase==="pausing")return "pausing";
+    if(controlState?.phase==="resuming")return "resuming";
+    if(controlState?.paused)return "paused";
+    if(controlState?.phase==="running" && num(reset) && (data.pipeline?.paused || !num(sample) || sample<reset))
+      return Date.now()-reset<=180000?"resuming":"resume_overdue";
+  }
+  if(["paused","pausing","resuming","resume_overdue"].includes(data.scheduler_state))return data.scheduler_state;
   if(data.pipeline?.paused)return "paused";
   return "live";
 }
@@ -120,7 +131,7 @@ function machineResources(sample,mode,fresh,gpu,generation,changed) {
   note.textContent=notes.join(" · ");
   note.hidden=!notes.length;
   if(!fresh){
-    time.textContent=mode==="paused"?"资源采样已暂停":mode==="pausing"?"正在暂停采样":mode==="resuming"?"等待恢复后的首次采样":
+    time.textContent=mode==="paused"?"资源采样已暂停":mode==="pausing"?"正在暂停采样":mode==="resuming"?"等待恢复后的首次采样":mode==="resume_overdue"?"恢复后的资源采样已超时":
       sample?.state==="stale"?"采样已过期 · "+stamp(sample.sampled_at,true):"暂无当前资源采样";
     return;
   }
@@ -154,7 +165,7 @@ function displayFlow(data) {
   const generation=num(flow.generation)?"S"+flow.generation+" · ":"";
   function effective(step){
     if(!active.has(step.id) || mode==="live")return step.state;
-    return mode==="resuming"?"resuming":mode==="pausing"?"pausing":"paused";
+    return mode==="resume_overdue"?"unknown":mode==="resuming"?"resuming":mode==="pausing"?"pausing":"paused";
   }
   const labels={...stepLabels,pausing:"暂停中",resuming:"等待读数"};
   const completed=steps.filter(step=>step.state==="done").length;
@@ -179,7 +190,7 @@ function displayFlow(data) {
     if(num(step.done) && num(step.total) && step.total>0){
       const bar=el("progress");bar.max=step.total;bar.value=step.done;bar.setAttribute("aria-label",step.label+" · "+progress);block.append(bar);
     }
-    const status=mode==="paused"?"训练已暂停，显示最近一次进度。":mode==="resuming"?"等待恢复后的调度记录。":mode==="pausing"?"正在停止本机训练进程。":step.detail;
+    const status=mode==="paused"?"训练已暂停，显示最近一次进度。":mode==="resuming"?"等待恢复后的调度记录。":mode==="resume_overdue"?"恢复后的首次调度采样已超时，显示最近一次进度。":mode==="pausing"?"正在停止本机训练进程。":step.detail;
     if(status)block.append(el("p",status,"current-detail"));
     if(step.planned_resources)block.append(el("p","执行方式 · "+step.planned_resources,"step-plan"));
     if(mode==="live"){
@@ -204,7 +215,7 @@ function pairName(m,l){
 }
 function jointOverview(j,playable){
   $("j-parent-label").textContent=j.locked?"本代冻结父模型":"计划使用的父模型";
-  $("j-parents").textContent=pairName(j.locked?j.mortal_parent:j.expected_mortal_parent,j.locked?j.luckyj_parent:j.expected_luckyj_parent);
+  $("j-parents").textContent=j.parent_label||pairName(j.locked?j.mortal_parent:j.expected_mortal_parent,j.locked?j.luckyj_parent:j.expected_luckyj_parent);
   const targets=[j.fit_target,j.validation_target,j.test_target];
   const total=targets.every(num)?targets.reduce((a,b)=>a+b,0):null;
   if(j.same_dataset_verified) $("j-corpus").textContent="两项训练收据已核对";
@@ -257,7 +268,7 @@ function jointRatings(ratings,formal,comparisons){
 }
 function confirmationRatings(scores){
   const rows=[...(scores.generations||[])].sort((a,b)=>b.generation-a.generation);
-  const strategy=r=>r.strategy==="joint"?"Mortal + LuckyJ":"纯 Mortal";
+  const strategy=r=>r.lineage==="g4-luckyj"?"G4 系 + LuckyJ":r.strategy==="joint"?"Mortal + LuckyJ":"纯 Mortal";
   const top=rows[0];
   const method=scores.method||{};
   const weighting=num(method.rank_weight)&&num(method.magnitude_weight)?
@@ -275,6 +286,7 @@ function confirmationRatings(scores){
   const waiting=(scores.pending||[]).map(r=>r.reason==="awaiting_seal"?"S"+r.generation+" 等待确认赛封存":
     "S"+r.generation+" 等待确认赛完成"+(r.completed_walls>0?"（"+fmt(r.completed_walls)+"/410 副）":""));
   for(const n of scores.invalid||[])waiting.push("S"+n+" 的结算记录正在核对");
+  for(const n of scores.archived||[])waiting.push("S"+n+" 已归档，未参加确认赛");
   $("confirmation-pending").textContent=waiting.join(" · ");
   $("confirmation-pending").hidden=!waiting.length;
   drawRows("confirmation-rows",rows,[r=>"S"+r.generation,strategy,r=>fmt(r.new_elo,2),
@@ -316,7 +328,7 @@ function chart(scores,m) {
       svg.append(vec("text",{x:x(i),y:H-6,"text-anchor":"middle",fill:"#485d51","font-size":12},"S"+r.generation));
   });
   box.append(svg);
-  $("chart-foot").textContent="S1 至 S6 为纯 Mortal，S7 起为 Mortal + LuckyJ。"+(num(m.formal_elo)?"历史纯 Mortal 正式联赛 Elo "+fmt(m.formal_elo,2)+"。":"");
+  $("chart-foot").textContent="S1 至 S6 为纯 Mortal，S7 起使用联合模型。"+(num(scores.branch_start)?"S"+scores.branch_start+" 起由 G4 和 LuckyJ 训练。":"")+(num(m.formal_elo)?"历史纯 Mortal 正式联赛 Elo "+fmt(m.formal_elo,2)+"。":"");
 }
 function drawRows(id,rows,columns,empty) {
   const table=$(id);table.replaceChildren();
@@ -345,10 +357,11 @@ function paint(d){
   historyRows();paintWarnings(d);
 }
 function paintWarnings(d){
-  const l=d.lucky||{},held=trainingSnapshotOnHold();
-  $("sample-cadence").textContent=held?"采样与存档已暂停":"每分钟更新 · 每 10 分钟存档";
+  const l=d.lucky||{},mode=stageMode(d),held=["paused","pausing","resuming"].includes(mode);
+  $("sample-cadence").textContent=mode==="resuming"?"等待恢复后的首次采样":held?"采样与存档已暂停":"每分钟更新 · 每 10 分钟存档";
   $("clock").textContent=(held?"上次调度检查 ":"调度器最近检查 ")+stamp(d.scheduler_at,true)+"  ·  北京时间";
-  const warnings=[...(d.errors||[])];
+  const warnings=(d.errors||[]).filter(v=>!held || (!v.includes("三分钟没有写入状态")&&!v.includes("仍未收到调度器的新采样")));
+  if(mode==="resume_overdue" && !warnings.some(v=>v.includes("仍未收到调度器的新采样")))warnings.push("恢复训练后超过三分钟仍未收到调度器的新采样。");
   if(!held && (!d.scheduler_at || Date.now()-Date.parse(d.scheduler_at)>6*60000) && !warnings.some(v=>v.includes("调度器")))warnings.push("本机调度记录未更新，页面保留最近一次结果。");
   if(!held && !d.joint?.local_cuda && (!l.sampled_at || Date.now()-Date.parse(l.sampled_at)>15*60000) && !warnings.some(v=>v.includes("π")))warnings.push("π 采样已延迟。");
   $("notice").textContent=[...new Set(warnings)].join(" \n");$("notice").hidden=!warnings.length;
@@ -387,7 +400,7 @@ async function refresh(){
   void refreshPublicLink();
   try{const response=await dashboardFetch("/api/status",{cache:"no-store",signal:AbortSignal.timeout(25000)});if(!response.ok)throw Error();const result=await response.json();state=result;paint(result);}
   catch{ $("notice").hidden=false;$("notice").textContent=state?"刷新失败，当前显示上次成功读取的数据。一分钟后将重试。":"无法读取本机训练记录，一分钟后将重试。"; }
-  finally{loading=false;$("refresh").disabled=false;}
+  finally{loading=false;$("refresh").disabled=false;if(refreshAfterLoad){refreshAfterLoad=false;void refresh();}}
 }
 $("refresh").addEventListener("click",refresh);
 $("control-pause").addEventListener("click",()=>changeControl("pause"));

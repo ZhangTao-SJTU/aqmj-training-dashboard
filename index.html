@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=2cb20d5a1f68157e"><script type="module" src="./access.js?v=f860cae782d7a8e4"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=2cb20d5a1f68157e"><script type="module" src="./access.js?v=068d72cd4414c1d5"></script></head>
 <body><main id="access-screen">
   <form id="access-form" method="post" aria-labelledby="access-title">
     <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
@@ -44,7 +44,7 @@
         <div><dt id="j-parent-label">训练父模型</dt><dd id="j-parents">—</dd></div>
         <div><dt>同批自对弈牌墙</dt><dd id="j-corpus">—</dd><small id="j-splits"></small></div>
         <div><dt>已验收试玩配对</dt><dd id="j-playable">—</dd></div>
-        <div><dt>Mortal 本代权重更新</dt><dd id="m-updates">—</dd></div>
+        <div><dt>基础策略权重更新</dt><dd id="m-updates">—</dd></div>
         <div><dt>联合自对弈可吃牌次数</dt><dd id="l-roots">—</dd></div>
         <div><dt>LuckyJ 改变首选次数</dt><dd id="l-updates">—</dd></div>
       </dl>
@@ -57,7 +57,7 @@
       <dl class="rating-stats" id="j-metrics" hidden><div><dt>分差 Elo</dt><dd id="j-elo">—</dd><small id="j-new-ci"></small></div><div><dt>每把净分</dt><dd id="j-net">—</dd></div></dl>
       <p class="help" id="confirmation-pending" hidden></p>
       <details id="confirmation-details" hidden open><summary>历代 410 副确认赛</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>策略</th><th>分差 Elo</th><th>Elo 95% 区间</th><th>每把净分</th></tr></thead><tbody id="confirmation-rows"></tbody></table></div></details>
-      <details id="j-details" hidden><summary>联合策略与同代纯 Mortal 的同墙对照</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>分差 Elo 差值</th><th>每把净分差</th><th>净分差 95% 区间</th><th>确认牌墙</th></tr></thead><tbody id="j-rows"></tbody></table></div></details>
+      <details id="j-details" hidden><summary>联合策略与同代基础策略的同墙对照</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>分差 Elo 差值</th><th>每把净分差</th><th>净分差 95% 区间</th><th>确认牌墙</th></tr></thead><tbody id="j-rows"></tbody></table></div></details>
       <div class="joint-league"><h4>联合策略正式双向联赛</h4><p id="j-formal">暂无入榜</p></div>
     </article>
     <div class="evidence">
@@ -70,7 +70,7 @@
     <details id="score-details"><summary>早期纯 Mortal 与 G4 的同墙对照</summary><div class="table-scroll"><table><thead><tr><th>代次</th><th>每把净分</th><th>较 G4 每把净分</th><th>净分差 95% 区间</th><th>牌墙</th></tr></thead><tbody id="score-rows"></tbody></table></div></details>
   </section>
   <section id="history" aria-labelledby="history-title"><div class="section-head"><h2 id="history-title">采样记录</h2><label class="period">时间范围 <select id="period"><option value="3">近 3 小时</option><option value="12">近 12 小时</option><option value="24" selected>近 24 小时</option></select></label></div>
-  <div class="history-wrap"><div class="table-scroll"><table><thead><tr><th>采样时间</th><th>联合代次</th><th>同批已收墙</th><th>Mortal 阶段</th><th>Mortal 已收墙</th><th>权重更新</th><th>GPU 使用率</th><th>历史 π 用核</th><th>早期 LuckyJ 训练局面</th></tr></thead><tbody id="history-rows"></tbody></table></div>
+  <div class="history-wrap"><div class="table-scroll"><table><thead><tr><th>采样时间</th><th>联合代次</th><th>同批已收墙</th><th>基础策略阶段</th><th>基础策略已收墙</th><th>权重更新</th><th>GPU 使用率</th><th>历史 π 用核</th><th>早期 LuckyJ 训练局面</th></tr></thead><tbody id="history-rows"></tbody></table></div>
   <div class="pager"><span id="page-info">等待记录</span><div><button type="button" id="prev">上一页</button><button type="button" id="next">下一页</button></div></div></div></section>
   <footer><span>安庆麻将 · 训练看板</span><div id="public-access" hidden><span id="public-url"></span><button type="button" id="copy-public-link" hidden>复制公网链接</button><span id="copy-status" role="status"></span></div><span id="sample-cadence">每分钟更新 · 每 10 分钟存档</span></footer>
 </main>

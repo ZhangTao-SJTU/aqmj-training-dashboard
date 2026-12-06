@@ -46,7 +46,7 @@ function watchExpiry() {
 }
 
 async function openBoard(active) {
-  const {mountDashboard} = await import("./ui.js?v=4543d2f39f8ef8d5");
+  const {mountDashboard} = await import("./ui.js?v=7673147f6e50544b");
   if (session !== active || Date.now() >= active.until) {
     watchExpiry();
     return;
