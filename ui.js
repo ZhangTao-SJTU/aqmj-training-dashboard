@@ -155,6 +155,8 @@ function stepResourceText(row,sample,fresh) {
 }
 function displayFlow(data) {
   const flow=data.pipeline||{},steps=Array.isArray(flow.steps)?flow.steps:[],mode=stageMode(data);
+  const info=data.chow_risk,online=info?.active===true && info.mode==="online-v1";
+  const stale=online && progressOverdue(info);
   const sample=flow.resource_sample||{},at=Date.parse(sample.sampled_at),changed=Date.parse(controlState?.changed_at);
   const age=Date.now()-at;
   const fresh=mode==="live" && sample.state==="fresh" && num(age) && age>=-3000 && age<=95000 && (!num(changed)||at>=changed);
@@ -164,15 +166,19 @@ function displayFlow(data) {
   list.replaceChildren();
   const generation=flow.label?flow.label+" · ":num(flow.generation)?"S"+flow.generation+" · ":"";
   function effective(step){
-    if(!active.has(step.id) || mode==="live")return step.state;
+    if(!active.has(step.id))return step.state;
+    if(mode==="live")return stale && step.state==="active"?"unknown":step.state;
     return mode==="resume_overdue"?"unknown":mode==="resuming"?"resuming":mode==="pausing"?"pausing":"paused";
   }
   const labels={...stepLabels,pausing:"暂停中",resuming:"等待读数"};
   const completed=steps.filter(step=>step.state==="done").length;
   const skipped=steps.filter(step=>step.state==="skipped").length;
+  $("online-flow").hidden=!online;
+  $("step-list").hidden=online;
+  $("steps-title").textContent="本代训练步骤";
   $("step-count").textContent=steps.length?"已完成 "+completed+" / "+steps.length+" 步"+(skipped?" · 跳过 "+skipped+" 步":""):"";
-  $("flow-empty").hidden=steps.length>0;
-  $("step-columns").hidden=!steps.length;
+  $("flow-empty").hidden=online || steps.length>0;
+  $("step-columns").hidden=online || !steps.length;
   if(!curr.length){
     const title=el("h2",generation+(!steps.length?"等待训练流程记录":completed+skipped===steps.length?"本代流程已结束":"等待读取当前步骤"));
     title.id="flow-title";lead.append(title);
@@ -183,7 +189,8 @@ function displayFlow(data) {
     if(!i)head.id="flow-title";
     block.append(head);
     const meta=el("p",undefined,"current-meta");
-    meta.append(el("strong",labels[kind]||"待核实"),document.createTextNode("第 "+(steps.indexOf(step)+1)+" / "+steps.length+" 步"));
+    const phase=online?({online:"在线学习",evaluate:"独立评测"}[step.id]||"调度状态"):"第 "+(steps.indexOf(step)+1)+" / "+steps.length+" 步";
+    meta.append(el("strong",labels[kind]||"待核实"),document.createTextNode(phase));
     const progress=progressText(step);
     if(progress)meta.append(document.createTextNode(" · "+progress));
     block.append(meta);
@@ -192,6 +199,7 @@ function displayFlow(data) {
     }
     const status=mode==="paused"?"训练已暂停，显示最近一次进度。":mode==="resuming"?"等待恢复后的调度记录。":mode==="resume_overdue"?"恢复后的首次调度采样已超时，显示最近一次进度。":mode==="pausing"?"正在停止本机训练进程。":step.detail;
     if(status)block.append(el("p",status,"current-detail"));
+    if(stale && mode==="live")block.append(el("p","训练或评测进度超过三分钟未更新，显示上次核实的记录。","current-detail"));
     if(step.planned_resources)block.append(el("p","执行方式 · "+step.planned_resources,"step-plan"));
     if(mode==="live" && !data.chow_risk){
       const use=stepResourceText(step,sample,fresh);
@@ -199,6 +207,8 @@ function displayFlow(data) {
     }
     lead.append(block);
   });
+  if(online){onlineFlow(info,mode,stale);return;}
+  selectedGeneration=null;
   steps.forEach((step,i)=>{
     const kind=effective(step),row=el("li");
     row.dataset.state=kind;
@@ -362,8 +372,131 @@ function historyRows(){
   ],"这个时段尚无采样记录。");
   $("page-info").textContent=rows.length+" 条记录 · 第 "+(page+1)+" / "+pages+" 页";$("prev").disabled=page===0;$("next").disabled=page>=pages-1;
 }
+function onlineRecords(info){
+  const progress=(done,total,unit)=>num(done)||num(total)?fmt(done)+(num(total)&&total>0?" / "+fmt(total):"")+unit:"—";
+  const value=(n,unit)=>num(n)?fmt(n)+unit:"—";
+  $("online-walls").textContent=progress(info.updated_walls,info.fit_walls," 副");
+  $("online-batch").textContent=progress(info.batch,info.batches,"");
+  $("online-steps").textContent=value(info.steps," 步");
+  $("online-total").textContent=num(info.total_steps)?"跨代累计 "+fmt(info.total_steps)+" 步":"";
+  $("online-decisions").textContent=value(info.decisions," 次");
+  const own=info.phase_own??info.own_decisions;
+  $("online-own").textContent=num(own)?"其中自选动作 "+fmt(own)+" 次":"";
+  $("online-chows").textContent=value(info.chows," 次");
+  $("online-pairs").textContent=value(info.chow_discards," 对");
+  $("online-changed").textContent=value(info.exploration_changed," 次");
+  $("online-parent").textContent=info.parent||"等待登记";
+  $("online-best").textContent=info.best||"等待登记";
+}
+let selectedGeneration=null;
+function selectGeneration(previous){
+  const info=state?.chow_risk;
+  if(info?.mode!=="online-v1")return;
+  selectedGeneration=previous?info.previous_detail?.label:null;
+  displayFlow(state);
+}
+function progressOverdue(info){
+  const at=Date.parse(info.detail?.progress_at);
+  return num(at) && info.state==="active" && Date.now()-at>180000;
+}
+function onlineFlow(info,mode,stale){
+  const prev=info.previous_detail,hasPrev=prev?.decision_ready===true && prev.label!==info.label;
+  const prior=hasPrev && selectedGeneration===prev.label;
+  if(!prior)selectedGeneration=null;
+  const current=info.detail?.label===info.label?info.detail:null;
+  const d=prior?prev:current||info;
+  const verified=Boolean(prior || current);
+  const name=d.label||"本代";
+  $("online-selection").textContent=name+(prior?" · 上一代记录":" · 当前训练记录");
+  $("online-current").textContent="当前 "+info.label;
+  $("online-current").setAttribute("aria-pressed",String(!prior));
+  $("online-previous").hidden=!hasPrev;
+  $("online-previous").textContent=hasPrev?"上一代 "+prev.label:"上一代";
+  $("online-previous").setAttribute("aria-pressed",String(prior));
+  onlineRecords(d);
+  $("steps-title").textContent=name+" · 完整训练流程";
+  $("step-count").textContent="8 项学习 · 7 项评测与选拔";
+  const quantity=(v,u)=>num(v)?fmt(v)+u:"—";
+  const ratio=(n,t,u)=>num(t) && t>0?fmt(n)+" / "+fmt(t)+u:quantity(n,u);
+  const percentage=x=>num(x)?fmt(100*x,2)+"%":"—";
+  const batches=n=>ratio(n,d.batches," 批");
+  const full=n=>num(d.batches) && d.batches>0 && n===d.batches;
+  const activeState=mode==="live"?(stale?"unknown":info.state||"unknown"):mode==="resume_overdue"?"unknown":mode;
+  const labels={...stepLabels,partial:"已记录",resuming:"待恢复",pausing:"暂停中"};
+  const training=$("learning-steps"),arena=$("evaluation-steps");
+  training.replaceChildren();arena.replaceChildren();
+  const evalDone=d.eval_walls>0 && d.eval_walls===d.eval_target;
+  const result=d.result_ready?d.result:null;
+  const subphase=info.subphase;
+  const updating=subphase==="update",collecting=subphase==="capture";
+  const consistent=!num(info.batch) || d.batch===info.batch;
+  const batchNow=verified && !prior && consistent && !d.fit_complete && num(d.batch) && d.batch<d.batches && (updating||collecting);
+  const inArena=!prior && (info.phase==="evaluate" || subphase==="evaluate");
+  const focus=batchNow?(updating?6:2):inArena?(!d.eval_walls?9:!evalDone?11:!result?12:!d.decision_ready?14:15):0;
+  const note=verified?"每批循环执行前 8 项，同时写入的结果按已完成批次显示。":"等待本代批次记录。暂时只显示调度器汇总，不推算各项完成情况。";
+  const evidence=d.progress_at?"最近进度 "+stamp(d.progress_at,true)+"。":"";
+  const syncing=!prior && verified && !consistent && !inArena?"正在核对最新批次，以下以已验证记录为准。":"";
+  $("online-note").textContent=prior?"已归档。顶部仍显示当前代的实时进度。":evidence+note+syncing;
+  const batchStatus=batchNow && activeState==="active"?" · 第 "+fmt(d.batch+1)+" 批"+(updating?"更新中":"采牌中"):"";
+  $("learning-count").textContent=batches(d.saved_batches??d.batch)+batchStatus;
+  $("evaluation-count").textContent=ratio(d.eval_walls,d.eval_target," 副墙");
+  function line(i,title,complete,amount,description,partial=false){
+    const here=!prior && i===focus && !complete;
+    const kind=!verified?"unknown":complete?"done":here?activeState:partial?"partial":"pending";
+    const row=el("li"),titleBox=el("div",undefined,"step-name");
+    row.dataset.state=kind;
+    if(here && kind==="active")row.setAttribute("aria-current","step");
+    titleBox.append(el("span",String(i).padStart(2,"0"),"step-number"),el("span",title));
+    row.append(titleBox,el("span",labels[kind]||"待核实","step-state"),
+      el("span",amount,"step-progress"),el("span",description,"step-info"));
+    (i<=8?training:arena).append(row);
+  }
+  const committed=d.saved_batches,steps=d.steps;
+  line(1,"载入本批训练模型",full(d.captured_batches),batches(d.captured_batches),
+       d.captured_batches>0?"首批从 "+d.parent+" 开始，后续批次接续新权重":d.actor_ready?"起始模型已登记，等待首批采牌确认":"等待登记训练计划",d.captured_batches>0);
+  line(2,"轮换学习席自对弈",full(d.captured_batches),ratio(d.captured_walls,d.fit_walls," 副"),
+       "一席探索，对手为三家冻结副本 · 已采 "+quantity(d.captured_batches," 批"),d.captured_batches>0);
+  line(3,"提取学习席决策",full(committed),quantity(d.decisions," 次"),
+       "弃牌 "+fmt(d.phase_discard)+" · 应牌 "+fmt(d.phase_claim)+" · 自选 "+fmt(d.phase_own),committed>0);
+  line(4,"核对本家单把净分",full(d.ledger_batches),batches(d.ledger_batches),
+       "原始净分作奖励，含三口、四口和反包",d.ledger_batches>0);
+  line(5,"配对吃牌与同回合弃牌",full(committed),quantity(d.chow_discards," 对"),
+       "吃牌 "+quantity(d.chows," 次")+"，仅配对需要模型决策的弃牌",committed>0);
+  line(6,"全网络联合更新",full(committed),quantity(steps," 步"),
+       "每批训练一遍 · 梯度裁剪 "+quantity(d.clipped," 步"),committed>0);
+  line(7,"验证权重与梯度",full(d.verified_batches),batches(d.verified_batches),
+       "吃牌与跟打均有梯度 "+ratio(d.both,d.chow_discards," 对"),d.verified_batches>0);
+  line(8,"保存权重与优化器",d.fit_complete,batches(committed),
+       d.fit_complete?"全代训练记录已封存":"逐批保存断点，核对下一批承接的权重",committed>0);
+  const played=d.eval_walls>0;
+  line(9,"加载候选模型",played,name,played?"已用本代新权重参赛":d.eval_registered?"已登记，等首组实战确认":"训练封存后登记参赛");
+  line(10,"加载最佳模型",played,d.best||"待登记",played?"已用本代基准参赛":d.eval_registered?"已登记，等首组实战确认":"使用评测前的最佳模型");
+  line(11,"同墙换座实战",evalDone,ratio(d.eval_walls,d.eval_target," 副"),
+       "双方各换四席，对三家 G10 · 共 "+quantity(d.eval_games," 把"),played);
+  line(12,"汇总实战成绩",Boolean(result),result?"Elo "+fmt(result.elo,2):"等待汇总",
+       result?"每把 "+signed(result.net,3)+" 分 · 胡牌 "+percentage(result.win_rate)+" · 吃牌 "+percentage(result.chow_rate)+" · 被反包 "+percentage(result.reverse_rate):"统计净分、Elo、胡牌率、吃牌率和被反包率");
+  line(13,"按墙配对重采样",Boolean(result),result?"10,000 次":"计划 10,000 次",
+       result?"净分差 "+signed(result.delta,3)+" · 95% 区间 "+ci(result.ci95,3):"计算每把净分差的 95% 置信区间");
+  line(14,"判定是否晋级",d.decision_ready,d.decision_ready && result?(result.promoted?"已晋级":"未晋级"):"等待判定",
+       d.decision_ready && result?"最佳模型 "+(result.promoted?name:d.best)+" · 同场基准每把 "+signed(result.baseline_net,3)+" 分，Elo "+fmt(result.baseline_elo,2):"净分差置信区间下限大于零才晋级");
+  line(15,"登记下一代训练",d.next_ready,d.next_ready?d.next_label:"等待登记",
+       "下一代继承本代学习权重和优化器，最佳模型单独记录");
+  onlineTables(d);
+}
+function onlineTables(d){
+  const rows=Array.isArray(d.batch_rows)?d.batch_rows.slice().reverse():[];
+  const modules=Array.isArray(d.modules)?d.modules:[];
+  const names={brain:"共享主干",dqn:"动作价值 DQN",local:"本地特征",hand_shape_head:"牌型",own_head:"自选动作",next_rank:"名次辅助"};
+  $("batch-summary").textContent="逐批训练记录 · "+fmt(rows.length)+" 批";
+  $("module-summary").textContent="网络参数变化"+(d.last_batch?" · 第 "+fmt(d.last_batch.index)+" 批 · "+fmt(modules.length)+" 个模块":"");
+  const columns=["index","walls","decisions","changed","chows","pairs","both","steps","clipped"];
+  drawRows("batch-rows",rows,columns.map(key=>r=>fmt(r[key])),"等待首批训练完成。");
+  drawRows("module-rows",modules,[m=>names[m.key]||"其他",m=>fmt(m.changed),m=>fmt(m.parameters),
+    m=>m.parameters>0 && num(m.changed)?fmt(100*m.changed/m.parameters,2)+"%":"—"],"等待首批参数记录。");
+}
 function riskOverview(info){
   const on=info?.active===true;
+  const online=on && info.mode==="online-v1";
   const archive=$("s-archive");
   if(archive.dataset.mode!==String(on)){
     archive.open=!on;
@@ -376,18 +509,22 @@ function riskOverview(info){
   $("ratings-title").textContent=on?"R 系列迭代":"实战评分";
   $("target").hidden=on;
   $("risk-info").hidden=!on;
+  $("online-records").hidden=!online;
+  $("risk-records").hidden=!on || online;
   $("risk-results").hidden=!on;
   $("joint-records").hidden=on;
-  $("title").textContent=on?(info.label||"R 系列")+" · 吃牌与反包训练":"联合训练进展";
+  $("title").textContent=on?(info.label||"R 系列")+(online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
   $("j-results-title").textContent=(on?"原流程历史 · ":"")+"410 副确认赛 · 分差 Elo";
   $("history-title").textContent=on?"S 系列历史采样":"采样记录";
   if(!on)return;
-  $("risk-parent").textContent=info.parent||"等待登记";
-  $("risk-walls").textContent=fmt(info.fit_walls)+" 副 · "+fmt(info.passes)+" 遍";
-  $("risk-roots").textContent=fmt(info.roots)+" 个局面";
-  $("risk-three").textContent=fmt(info.risk3)+" 个";
-  $("risk-four").textContent=fmt(info.risk4)+" 个";
-  $("risk-worlds").textContent="常规 "+fmt(info.regular_worlds)+" · 高风险 "+fmt(info.risk_worlds);
+  if(!online) {
+    $("risk-parent").textContent=info.parent||"等待登记";
+    $("risk-walls").textContent=fmt(info.fit_walls)+" 副 · "+fmt(info.passes)+" 遍";
+    $("risk-roots").textContent=fmt(info.roots)+" 个局面";
+    $("risk-three").textContent=fmt(info.risk3)+" 个";
+    $("risk-four").textContent=fmt(info.risk4)+" 个";
+    $("risk-worlds").textContent="常规 "+fmt(info.regular_worlds)+" · 高风险 "+fmt(info.risk_worlds);
+  }
   const rows=riskRows(info),pct=x=>num(x)?fmt(100*x,2)+"%":"—";
   const selection=v=>v.promoted===true?"晋级":v.promoted===false?"未晋级":"待确认";
   const latest=rows[0];
@@ -412,7 +549,7 @@ function paint(d){
 }
 function paintWarnings(d){
   const l=d.lucky||{},mode=stageMode(d),held=["paused","pausing","resuming"].includes(mode);
-  $("sample-cadence").textContent=mode==="resuming"?"等待恢复后的首次采样":held?"采样与存档已暂停":d.chow_risk?"训练进度每分钟刷新":"每分钟更新 · 每 10 分钟存档";
+  $("sample-cadence").textContent=mode==="resuming"?"等待恢复后的首次采样":held?"采样与存档已暂停":d.chow_risk?.mode==="online-v1"?"在线训练每 15 秒刷新":d.chow_risk?"训练进度每分钟刷新":"每分钟更新 · 每 10 分钟存档";
   $("clock").textContent=(held?"上次调度检查 ":"调度器最近检查 ")+stamp(d.scheduler_at,true)+"  ·  北京时间";
   const warnings=(d.errors||[]).filter(v=>!held || (!v.includes("三分钟没有写入状态")&&!v.includes("仍未收到调度器的新采样")));
   if(mode==="resume_overdue" && !warnings.some(v=>v.includes("仍未收到调度器的新采样")))warnings.push("恢复训练后超过三分钟仍未收到调度器的新采样。");
@@ -453,17 +590,23 @@ async function refresh(){
   if(loading)return;loading=true;$("refresh").disabled=true;
   void refreshPublicLink();
   try{const response=await dashboardFetch("/api/status",{cache:"no-store",signal:AbortSignal.timeout(25000)});if(!response.ok)throw Error();const result=await response.json();state=result;paint(result);}
-  catch{ $("notice").hidden=false;$("notice").textContent=state?"刷新失败，当前显示上次成功读取的数据。一分钟后将重试。":"无法读取本机训练记录，一分钟后将重试。"; }
+  catch{ $("notice").hidden=false;$("notice").textContent=state?"刷新失败，保留上次成功读取的数据，稍后自动重试。":"暂时无法读取训练记录，稍后自动重试。"; }
   finally{loading=false;$("refresh").disabled=false;if(refreshAfterLoad){refreshAfterLoad=false;void refresh();}}
 }
 $("refresh").addEventListener("click",refresh);
+$("online-current").addEventListener("click",()=>selectGeneration(false));
+$("online-previous").addEventListener("click",()=>selectGeneration(true));
 $("control-pause").addEventListener("click",()=>changeControl("pause"));
 $("control-resume").addEventListener("click",()=>changeControl("resume"));
 $("copy-public-link").addEventListener("click",copyPublicLink);
 $("period").addEventListener("change",()=>{page=0;historyRows();});
 $("prev").addEventListener("click",()=>{if(page>0)page--;historyRows();});
 $("next").addEventListener("click",()=>{page++;historyRows();});
-refresh();const interval=setInterval(()=>{if(!document.hidden)refresh();},60000);
+let ticks=0;
+refresh();const interval=setInterval(()=>{
+  ticks=(ticks+1)%4;
+  if(!document.hidden && !loading && (!ticks || state?.chow_risk?.mode==="online-v1"))refresh();
+},15000);
 $("s-archive").addEventListener("toggle",()=>{if(state && $("s-archive").open)drawCharts(state);});
 window.addEventListener("resize",()=>{if(state)drawCharts(state);},{signal});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();},{signal});

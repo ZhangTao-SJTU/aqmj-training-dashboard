@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=2ffd37dd79353629"><script type="module" src="./access.js?v=dcc404f33a0757f4"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=f8d9aa96676392d9"><script type="module" src="./access.js?v=07ee89943d6785e6"></script></head>
 <body><main id="access-screen">
   <form id="access-form" method="post" aria-labelledby="access-title">
     <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
@@ -36,6 +36,28 @@
           <p id="machine-sample-time">等待采样</p><dl id="machine-metrics"></dl><p id="machine-gpu-window" hidden></p></div>
       </div>
       <div id="risk-info" hidden>
+        <div id="online-records" hidden>
+          <div class="online-switch">
+            <h3 id="online-selection">在线训练明细</h3>
+            <div role="group" aria-label="查看训练代次">
+              <button type="button" id="online-current" aria-pressed="true">当前代</button>
+              <button type="button" id="online-previous" aria-pressed="false" hidden>上一代</button>
+            </div>
+          </div>
+          <dl class="model-records">
+            <div><dt>已用于更新的牌墙</dt><dd id="online-walls"></dd></div>
+            <div><dt>已完成批次</dt><dd id="online-batch"></dd></div>
+            <div><dt>本代优化步数</dt><dd id="online-steps"></dd><small id="online-total"></small></div>
+            <div><dt>学习席决策</dt><dd id="online-decisions"></dd><small id="online-own"></small></div>
+            <div><dt>学习席吃牌</dt><dd id="online-chows"></dd></div>
+            <div><dt>吃牌与跟打配对</dt><dd id="online-pairs"></dd></div>
+            <div><dt>探索改变选择</dt><dd id="online-changed"></dd></div>
+            <div><dt>本代起始模型</dt><dd id="online-parent"></dd></div>
+            <div><dt>本代评测基准</dt><dd id="online-best"></dd></div>
+          </dl>
+          <p class="help">每批自对弈后更新权重，下一批使用新权重。独立评测另计牌墙。</p>
+        </div>
+        <div id="risk-records">
         <dl class="model-records">
           <div><dt>训练起点</dt><dd id="risk-parent"></dd></div>
           <div><dt>训练牌墙</dt><dd id="risk-walls"></dd></div>
@@ -45,8 +67,30 @@
           <div><dt>每个局面模拟的暗牌组数</dt><dd id="risk-worlds"></dd></div>
         </dl>
         <p class="help">按本家实际净分学习，计入三口、四口和反包。旧流程保留在 S50，暂停与继续只控制当前训练。</p>
+        </div>
       </div>
-      <div class="step-heading"><h3>本代训练步骤</h3><span id="step-count"></span></div>
+      <div class="step-heading"><h3 id="steps-title">本代训练步骤</h3><span id="step-count"></span></div>
+      <div id="online-flow" hidden>
+        <p id="online-note" class="help"></p>
+        <div class="online-section"><h4>在线自对弈与学习</h4><span id="learning-count"></span></div>
+        <ol id="learning-steps" class="step-list" aria-label="在线自对弈与学习"></ol>
+        <div class="online-section"><h4>独立评测与选拔</h4><span id="evaluation-count"></span></div>
+        <ol id="evaluation-steps" start="9" class="step-list" aria-label="独立评测与选拔"></ol>
+        <details id="online-audit">
+          <summary id="batch-summary">逐批训练记录</summary>
+          <p class="help">按完成时间倒序排列。双端有梯度表示吃牌和随后的弃牌在同一步更新中都收到了梯度。</p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="每批已提交的训练数据">
+            <table><thead><tr><th>批次</th><th>牌墙</th><th>决策</th><th>探索改选</th><th>吃牌</th><th>吃后跟打</th><th>双端有梯度</th><th>优化步数</th><th>梯度裁剪步数</th></tr></thead><tbody id="batch-rows"></tbody></table>
+          </div>
+        </details>
+        <details id="online-network">
+          <summary id="module-summary">最近一批的参数变化</summary>
+          <p class="help">逐个模块比较这批更新前后的参数。变化比例仅反映数值变化，模型实力以独立评测为准。</p>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="网络各模块参数变化">
+            <table><thead><tr><th>模块</th><th>变化参数</th><th>参数总数</th><th>变化比例</th></tr></thead><tbody id="module-rows"></tbody></table>
+          </div>
+        </details>
+      </div>
       <div id="step-columns" class="step-columns" aria-hidden="true" hidden><span>步骤</span><span>状态</span><span>进度</span><span>执行方式</span></div>
       <ol id="step-list" class="step-list" aria-label="本代训练步骤"></ol>
       <p id="flow-empty" class="help">等待本代调度记录。</p>
