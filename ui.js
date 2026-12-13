@@ -162,7 +162,7 @@ function displayFlow(data) {
   machineResources(sample,mode,fresh,data.gpu||{},flow.generation,changed);
   lead.replaceChildren();
   list.replaceChildren();
-  const generation=num(flow.generation)?"S"+flow.generation+" · ":"";
+  const generation=flow.label?flow.label+" · ":num(flow.generation)?"S"+flow.generation+" · ":"";
   function effective(step){
     if(!active.has(step.id) || mode==="live")return step.state;
     return mode==="resume_overdue"?"unknown":mode==="resuming"?"resuming":mode==="pausing"?"pausing":"paused";
@@ -193,7 +193,7 @@ function displayFlow(data) {
     const status=mode==="paused"?"训练已暂停，显示最近一次进度。":mode==="resuming"?"等待恢复后的调度记录。":mode==="resume_overdue"?"恢复后的首次调度采样已超时，显示最近一次进度。":mode==="pausing"?"正在停止本机训练进程。":step.detail;
     if(status)block.append(el("p",status,"current-detail"));
     if(step.planned_resources)block.append(el("p","执行方式 · "+step.planned_resources,"step-plan"));
-    if(mode==="live"){
+    if(mode==="live" && !data.chow_risk){
       const use=stepResourceText(step,sample,fresh);
       if(use)block.append(el("p","本步实测 · "+use,"step-use"));
     }
@@ -304,9 +304,13 @@ function chart(scores,m) {
     $("chart-foot").textContent="";
     return;
   }
+  plotElo(box,rows,"S","分差 Elo");
+  $("chart-foot").textContent="S1 至 S6 为纯 Mortal，S7 起使用联合模型。"+(num(scores.branch_start)?"S"+scores.branch_start+" 起由 G4 和 LuckyJ 训练。":"")+(num(m.formal_elo)?"历史纯 Mortal 正式联赛 Elo "+fmt(m.formal_elo,2)+"。":"");
+}
+function plotElo(box,rows,prefix,metric){
   const vals=rows.map(r=>r.new_elo);
   const max=Math.ceil((Math.max(...vals)+1)/5)*5,min=Math.floor((Math.min(...vals)-1)/5)*5;
-  const W=Math.max(250,Math.min(540,box.clientWidth)),H=155,L=45,R=24,T=20,B=28;
+  const W=Math.max(250,Math.min(720,box.clientWidth||540)),H=155,L=45,R=24,T=20,B=28;
   const x=i=>rows.length===1?(W+L-R)/2:L+(rows[i].generation-rows[0].generation)*(W-L-R)/(rows.at(-1).generation-rows[0].generation);
   const y=n=>T+(max-n)*(H-T-B)/(max-min);
   const svg=vec("svg",{viewBox:"0 0 "+W+" "+H,"aria-hidden":"true"});
@@ -318,17 +322,27 @@ function chart(scores,m) {
   svg.append(vec("path",{d:line,fill:"none",stroke:"#176646","stroke-width":2.3}));
   rows.forEach((r,i)=>{
     const c=vec("circle",{cx:x(i),cy:y(r.new_elo),r:3,fill:"#176646",stroke:"#fff","stroke-width":1});
-    c.append(vec("title",{},"S"+r.generation+" · 分差 Elo "+fmt(r.new_elo,2)));
+    c.append(vec("title",{},prefix+r.generation+" · "+metric+" "+fmt(r.new_elo,2)));
     svg.append(c);
   });
   const spacing=rows.length>1?x(1)-x(0):W;
   const step=Math.max(1,Math.ceil(32/spacing));
   rows.forEach((r,i)=>{
     if(i===rows.length-1 || (i%step===0 && rows.length-1-i>=step))
-      svg.append(vec("text",{x:x(i),y:H-6,"text-anchor":"middle",fill:"#485d51","font-size":12},"S"+r.generation));
+      svg.append(vec("text",{x:x(i),y:H-6,"text-anchor":"middle",fill:"#485d51","font-size":12},prefix+r.generation));
   });
   box.append(svg);
-  $("chart-foot").textContent="S1 至 S6 为纯 Mortal，S7 起使用联合模型。"+(num(scores.branch_start)?"S"+scores.branch_start+" 起由 G4 和 LuckyJ 训练。":"")+(num(m.formal_elo)?"历史纯 Mortal 正式联赛 Elo "+fmt(m.formal_elo,2)+"。":"");
+}
+function riskRows(info){
+  return (info?.history||[]).filter(r=>/^R[1-9]\d*$/.test(r.label))
+    .map(r=>({...r,generation:Number(r.label.slice(1))})).sort((a,b)=>b.generation-a.generation);
+}
+function riskChart(info){
+  const rows=riskRows(info).filter(r=>num(r.elo)).slice(0,12).reverse().map(r=>({...r,new_elo:r.elo}));
+  const box=$("risk-chart");
+  box.replaceChildren();
+  box.hidden=!rows.length;
+  if(rows.length)plotElo(box,rows,"R","Elo");
 }
 function drawRows(id,rows,columns,empty) {
   const table=$(id);table.replaceChildren();
@@ -348,17 +362,57 @@ function historyRows(){
   ],"这个时段尚无采样记录。");
   $("page-info").textContent=rows.length+" 条记录 · 第 "+(page+1)+" / "+pages+" 页";$("prev").disabled=page===0;$("next").disabled=page>=pages-1;
 }
+function riskOverview(info){
+  const on=info?.active===true;
+  const archive=$("s-archive");
+  if(archive.dataset.mode!==String(on)){
+    archive.open=!on;
+    archive.dataset.mode=String(on);
+  }
+  $("s-summary").hidden=!on;
+  $("risk-latest").hidden=!on;
+  $("ratings-link").textContent=on?"R 迭代":"实战评分";
+  $("history-link").textContent=on?"S 采样":"采样记录";
+  $("ratings-title").textContent=on?"R 系列迭代":"实战评分";
+  $("target").hidden=on;
+  $("risk-info").hidden=!on;
+  $("risk-results").hidden=!on;
+  $("joint-records").hidden=on;
+  $("title").textContent=on?(info.label||"R 系列")+" · 吃牌与反包训练":"联合训练进展";
+  $("j-results-title").textContent=(on?"原流程历史 · ":"")+"410 副确认赛 · 分差 Elo";
+  $("history-title").textContent=on?"S 系列历史采样":"采样记录";
+  if(!on)return;
+  $("risk-parent").textContent=info.parent||"等待登记";
+  $("risk-walls").textContent=fmt(info.fit_walls)+" 副 · "+fmt(info.passes)+" 遍";
+  $("risk-roots").textContent=fmt(info.roots)+" 个局面";
+  $("risk-three").textContent=fmt(info.risk3)+" 个";
+  $("risk-four").textContent=fmt(info.risk4)+" 个";
+  $("risk-worlds").textContent="常规 "+fmt(info.regular_worlds)+" · 高风险 "+fmt(info.risk_worlds);
+  const rows=riskRows(info),pct=x=>num(x)?fmt(100*x,2)+"%":"—";
+  const selection=v=>v.promoted===true?"晋级":v.promoted===false?"未晋级":"待确认";
+  const latest=rows[0];
+  $("risk-latest").textContent=latest?"最近完成 "+latest.label+"　Elo "+fmt(latest.elo,2)+"　每把净分变化 "+signed(latest.delta,3)+"　"+selection(latest):"等待首代独立评测";
+  $("risk-results-title").textContent=latest?"最近完成 "+latest.label+" · 同墙换座评测":"同墙换座评测";
+  $("risk-scroll").hidden=!rows.length;
+  $("risk-caption").textContent=rows.length?"每代用 4,096 副牌墙轮换四席，对手为三家 G10。图中显示最近 "+Math.min(rows.length,12)+" 代的胜负 Elo。净分变化是相对同场基准的每把净分差，95% 区间下限高于零才晋级。":"首场独立评测完成后显示每把净分、被反包率及选拔结果。";
+  drawRows("risk-rows",rows,[v=>v.label,v=>fmt(v.elo,2),selection,v=>signed(v.net,3),v=>signed(v.delta,3),
+    v=>ci(v.ci95,3),v=>pct(v.reverse_rate),v=>pct(v.chow_rate)],"暂无记录");
+}
+function drawCharts(data){
+  if(data.chow_risk?.active)riskChart(data.chow_risk);
+  if($("s-archive").open)chart(data.confirmation_scores||{},data.mortal||{});
+}
 function paint(d){
   const m=d.mortal||{},l=d.lucky||{},r=d.ratings||[],j=d.joint||{};
   const scores=d.confirmation_scores||{},comparisons=scores.generations||[];
-  displayFlow(d);jointOverview(j,d.playable_pair);modelRecords(m,j);luckyResults(l);
-  confirmationRatings(scores);jointRatings(d.joint_ratings||[],d.joint_formal,comparisons);chart(scores,m);
+  displayFlow(d);riskOverview(d.chow_risk);jointOverview(j,d.playable_pair);modelRecords(m,j);luckyResults(l);
+  confirmationRatings(scores);jointRatings(d.joint_ratings||[],d.joint_formal,comparisons);drawCharts(d);
   drawRows("score-rows",[...r].reverse(),[v=>"S"+v.generation,v=>signed(v.net),v=>signed(v.paired_net),v=>ci(v.paired_net_ci95),v=>fmt(v.walls)],"尚无独立确认赛。");
   historyRows();paintWarnings(d);
 }
 function paintWarnings(d){
   const l=d.lucky||{},mode=stageMode(d),held=["paused","pausing","resuming"].includes(mode);
-  $("sample-cadence").textContent=mode==="resuming"?"等待恢复后的首次采样":held?"采样与存档已暂停":"每分钟更新 · 每 10 分钟存档";
+  $("sample-cadence").textContent=mode==="resuming"?"等待恢复后的首次采样":held?"采样与存档已暂停":d.chow_risk?"训练进度每分钟刷新":"每分钟更新 · 每 10 分钟存档";
   $("clock").textContent=(held?"上次调度检查 ":"调度器最近检查 ")+stamp(d.scheduler_at,true)+"  ·  北京时间";
   const warnings=(d.errors||[]).filter(v=>!held || (!v.includes("三分钟没有写入状态")&&!v.includes("仍未收到调度器的新采样")));
   if(mode==="resume_overdue" && !warnings.some(v=>v.includes("仍未收到调度器的新采样")))warnings.push("恢复训练后超过三分钟仍未收到调度器的新采样。");
@@ -410,7 +464,8 @@ $("period").addEventListener("change",()=>{page=0;historyRows();});
 $("prev").addEventListener("click",()=>{if(page>0)page--;historyRows();});
 $("next").addEventListener("click",()=>{page++;historyRows();});
 refresh();const interval=setInterval(()=>{if(!document.hidden)refresh();},60000);
-window.addEventListener("resize",()=>{if(state)chart(state.confirmation_scores||{},state.mortal||{});},{signal});
+$("s-archive").addEventListener("toggle",()=>{if(state && $("s-archive").open)drawCharts(state);});
+window.addEventListener("resize",()=>{if(state)drawCharts(state);},{signal});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();},{signal});
 
 signal.addEventListener("abort",()=>{clearInterval(interval);clearTimeout(controlTimer);state=null;},{once:true});
