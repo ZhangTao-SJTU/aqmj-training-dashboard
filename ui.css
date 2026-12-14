@@ -901,7 +901,7 @@ footer {
 #risk-results h3 {margin: 0 0 8px;}
 #risk-results .table-scroll {margin-top: 10px;}
 #risk-latest:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;margin:-3px 0 14px;padding:10px 15px;background:#e7f1e9;color:#15543c;border-radius:7px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;}
-#risk-latest::after {content:"查看 R 迭代 ↓";font-size:13px;}
+#risk-latest::after {content:attr(data-link);font-size:13px;}
 #risk-latest:hover {background:#dcecdf;}
 #risk-chart {margin:8px auto 12px;max-width:800px;}
 #risk-chart svg {display:block;}
@@ -925,6 +925,13 @@ footer {
 .online-switch button {font-size:13px; font-weight:600; padding:7px 12px; min-height:36px;}
 .online-switch button[aria-pressed=true] {background:var(--green); color:white; border-color:var(--green);}
 #online-records .model-records dd {overflow-wrap:anywhere;}
+#ppo-records {border-top:1px solid var(--line);margin-top:14px;padding-top:1px;}
+#ppo-records h4 {font-size:14px;color:#194932;margin:12px 0 7px;}
+#ppo-records .model-records {grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 14px;}
+#ppo-seats dd {color:var(--green);}
+@media (max-width:620px) {
+  #ppo-records .model-records {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
 #online-note {margin:0 24px 14px;}
 .online-section {
   padding:10px; margin:0 14px 2px; border-block:1px solid var(--line); background:#f1f4ed;

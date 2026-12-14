@@ -343,8 +343,12 @@ function plotElo(box,rows,prefix,metric){
   });
   box.append(svg);
 }
+function isPPO(info){
+  return info?.mode==="online-v1" && info.algorithm==="mortal-ppo-v1";
+}
 function riskRows(info){
-  return (info?.history||[]).filter(r=>/^R[1-9]\d*$/.test(r.label))
+  const label=isPPO(info)?/^M[1-9]\d*$/:/^R[1-9]\d*$/;
+  return (info?.history||[]).filter(r=>label.test(r.label))
     .map(r=>({...r,generation:Number(r.label.slice(1))})).sort((a,b)=>b.generation-a.generation);
 }
 function riskChart(info){
@@ -352,7 +356,7 @@ function riskChart(info){
   const box=$("risk-chart");
   box.replaceChildren();
   box.hidden=!rows.length;
-  if(rows.length)plotElo(box,rows,"R","Elo");
+  if(rows.length)plotElo(box,rows,isPPO(info)?"M":"R","Elo");
 }
 function drawRows(id,rows,columns,empty) {
   const table=$(id);table.replaceChildren();
@@ -372,13 +376,43 @@ function historyRows(){
   ],"这个时段尚无采样记录。");
   $("page-info").textContent=rows.length+" 条记录 · 第 "+(page+1)+" / "+pages+" 页";$("prev").disabled=page===0;$("next").disabled=page>=pages-1;
 }
-function onlineRecords(info){
+// Each model plays four seats per wall. eval_games includes both models.
+function specialRate(x,games){
+  if(!num(x) || x<0 || x>1)return "—";
+  const pct=fmt(100*x,x>0 && x<.001?4:2)+"%";
+  const wins=x*games;
+  return games>0 && Math.abs(wins-Math.round(wins))<1e-6?pct+"（"+fmt(Math.round(wins))+" 次）":pct;
+}
+function ppoRecords(d){
+  const seats=$("ppo-seats"),stats=$("ppo-metrics"),t=d.training||{};
+  seats.replaceChildren();
+  stats.replaceChildren();
+  for(let i=0;i<4;i++)metric(seats,"第 "+(i+1)+" 席",fmt(d.seat_decisions?.[i]));
+  $("ppo-batch").textContent=(d.last_batch?"第 "+fmt(d.last_batch.index)+" 批":"最近一批")+" · PPO 训练指标";
+  metric(stats,"近似 KL 散度",fmt(t.approx_kl,6));
+  metric(stats,"策略熵",fmt(t.entropy,4));
+  metric(stats,"概率比裁剪比例",num(t.clip_fraction)?fmt(t.clip_fraction*100,2)+"%":"—");
+  metric(stats,"梯度范数",fmt(t.gradient_norm,4));
+  metric(stats,"策略损失",fmt(t.policy_loss,5));
+  metric(stats,"价值损失",fmt(t.value_loss,4));
+  metric(stats,"吃牌与跟打联合损失",d.last_batch?.pairs===0?"无配对":fmt(t.joint_loss,5));
+  metric(stats,"梯度裁剪步数",fmt(d.last_batch?.clipped));
+}
+function onlineRecords(info,ppo){
   const progress=(done,total,unit)=>num(done)||num(total)?fmt(done)+(num(total)&&total>0?" / "+fmt(total):"")+unit:"—";
   const value=(n,unit)=>num(n)?fmt(n)+unit:"—";
   $("online-walls").textContent=progress(info.updated_walls,info.fit_walls," 副");
   $("online-batch").textContent=progress(info.batch,info.batches,"");
   $("online-steps").textContent=value(info.steps," 步");
-  $("online-total").textContent=num(info.total_steps)?"跨代累计 "+fmt(info.total_steps)+" 步":"";
+  $("online-total").textContent=num(info.total_steps)?(ppo?"沿当前模型继承链累计 ":"跨代累计 ")+fmt(info.total_steps)+" 步":"";
+  $("decision-label").textContent=ppo?"四席决策总数":"学习席决策";
+  $("chow-label").textContent=ppo?"四席吃牌总数":"学习席吃牌";
+  $("exploration-label").textContent=ppo?"采样偏离首选":"探索改变选择";
+  $("online-protocol").textContent=ppo?
+    "M0 从 Mortal-582500 开源权重初始化。四席共用同一策略独立采样，每批全部决策用 PPO 训练三遍，下一批使用新权重。G10 仅参与独立评测。":
+    "每批自对弈后更新权重，下一批使用新权重。独立评测另计牌墙。";
+  $("ppo-records").hidden=!ppo;
+  if(ppo)ppoRecords(info);
   $("online-decisions").textContent=value(info.decisions," 次");
   const own=info.phase_own??info.own_decisions;
   $("online-own").textContent=num(own)?"其中自选动作 "+fmt(own)+" 次":"";
@@ -400,6 +434,7 @@ function progressOverdue(info){
   return num(at) && info.state==="active" && Date.now()-at>180000;
 }
 function onlineFlow(info,mode,stale){
+  const ppo=isPPO(info);
   const prev=info.previous_detail,hasPrev=prev?.decision_ready===true && prev.label!==info.label;
   const prior=hasPrev && selectedGeneration===prev.label;
   if(!prior)selectedGeneration=null;
@@ -413,7 +448,7 @@ function onlineFlow(info,mode,stale){
   $("online-previous").hidden=!hasPrev;
   $("online-previous").textContent=hasPrev?"上一代 "+prev.label:"上一代";
   $("online-previous").setAttribute("aria-pressed",String(prior));
-  onlineRecords(d);
+  onlineRecords(d,ppo);
   $("steps-title").textContent=name+" · 完整训练流程";
   $("step-count").textContent="8 项学习 · 7 项评测与选拔";
   const quantity=(v,u)=>num(v)?fmt(v)+u:"—";
@@ -454,16 +489,16 @@ function onlineFlow(info,mode,stale){
   const committed=d.saved_batches,steps=d.steps;
   line(1,"载入本批训练模型",full(d.captured_batches),batches(d.captured_batches),
        d.captured_batches>0?"首批从 "+d.parent+" 开始，后续批次接续新权重":d.actor_ready?"起始模型已登记，等待首批采牌确认":"等待登记训练计划",d.captured_batches>0);
-  line(2,"轮换学习席自对弈",full(d.captured_batches),ratio(d.captured_walls,d.fit_walls," 副"),
-       "一席探索，对手为三家冻结副本 · 已采 "+quantity(d.captured_batches," 批"),d.captured_batches>0);
-  line(3,"提取学习席决策",full(committed),quantity(d.decisions," 次"),
+  line(2,ppo?"四席同策略自对弈":"轮换学习席自对弈",full(d.captured_batches),ratio(d.captured_walls,d.fit_walls," 副"),
+       (ppo?"四席独立采样":"一席探索，对手为三家冻结副本")+" · 已采 "+quantity(d.captured_batches," 批"),d.captured_batches>0);
+  line(3,ppo?"提取四席决策":"提取学习席决策",full(committed),quantity(d.decisions," 次"),
        "弃牌 "+fmt(d.phase_discard)+" · 应牌 "+fmt(d.phase_claim)+" · 自选 "+fmt(d.phase_own),committed>0);
-  line(4,"核对本家单把净分",full(d.ledger_batches),batches(d.ledger_batches),
-       "原始净分作奖励，含三口、四口和反包",d.ledger_batches>0);
+  line(4,ppo?"核对各席单把净分":"核对本家单把净分",full(d.ledger_batches),batches(d.ledger_batches),
+       ppo?"每席用自己的实际净分减去局面价值，估计动作优势":"原始净分作奖励，含三口、四口和反包",d.ledger_batches>0);
   line(5,"配对吃牌与同回合弃牌",full(committed),quantity(d.chow_discards," 对"),
        "吃牌 "+quantity(d.chows," 次")+"，仅配对需要模型决策的弃牌",committed>0);
-  line(6,"全网络联合更新",full(committed),quantity(steps," 步"),
-       "每批训练一遍 · 梯度裁剪 "+quantity(d.clipped," 步"),committed>0);
+  line(6,ppo?"PPO 全网络联合更新":"全网络联合更新",full(committed),quantity(steps," 步"),
+       (ppo?"每批训练三遍":"每批训练一遍")+" · 梯度裁剪 "+quantity(d.clipped," 步"),committed>0);
   line(7,"验证权重与梯度",full(d.verified_batches),batches(d.verified_batches),
        "吃牌与跟打均有梯度 "+ratio(d.both,d.chow_discards," 对"),d.verified_batches>0);
   line(8,"保存权重与优化器",d.fit_complete,batches(committed),
@@ -473,20 +508,26 @@ function onlineFlow(info,mode,stale){
   line(10,"加载最佳模型",played,d.best||"待登记",played?"已用本代基准参赛":d.eval_registered?"已登记，等首组实战确认":"使用评测前的最佳模型");
   line(11,"同墙换座实战",evalDone,ratio(d.eval_walls,d.eval_target," 副"),
        "双方各换四席，对三家 G10 · 共 "+quantity(d.eval_games," 把"),played);
+  const special=ppo?" · 十三浪 "+specialRate(result?.thirteen_rate,d.eval_games/2)+" · 七星归位 "+specialRate(result?.seven_stars_rate,d.eval_games/2):"";
   line(12,"汇总实战成绩",Boolean(result),result?"Elo "+fmt(result.elo,2):"等待汇总",
-       result?"每把 "+signed(result.net,3)+" 分 · 胡牌 "+percentage(result.win_rate)+" · 吃牌 "+percentage(result.chow_rate)+" · 被反包 "+percentage(result.reverse_rate):"统计净分、Elo、胡牌率、吃牌率和被反包率");
+       result?"每把 "+signed(result.net,3)+" 分 · 胡牌 "+percentage(result.win_rate)+" · 吃牌 "+percentage(result.chow_rate)+" · 被反包 "+percentage(result.reverse_rate)+special:
+       ppo?"统计净分、Elo、胡牌率、吃牌率、被反包率及十三浪和七星归位占比":"统计净分、Elo、胡牌率、吃牌率和被反包率");
   line(13,"按墙配对重采样",Boolean(result),result?"10,000 次":"计划 10,000 次",
        result?"净分差 "+signed(result.delta,3)+" · 95% 区间 "+ci(result.ci95,3):"计算每把净分差的 95% 置信区间");
-  line(14,"判定是否晋级",d.decision_ready,d.decision_ready && result?(result.promoted?"已晋级":"未晋级"):"等待判定",
+  const rollback=ppo && d.decision_ready && result?.ci95?.[1]<0;
+  line(14,"判定是否晋级",d.decision_ready,d.decision_ready && result?(result.promoted?"已晋级":rollback?"退回最佳":"未晋级"):"等待判定",
        d.decision_ready && result?"最佳模型 "+(result.promoted?name:d.best)+" · 同场基准每把 "+signed(result.baseline_net,3)+" 分，Elo "+fmt(result.baseline_elo,2):"净分差置信区间下限大于零才晋级");
+  const handoff=rollback?"净分差区间上限低于零，下代从最佳模型 "+d.best+" 继续":
+    d.decision_ready?"下一代继承 "+name+" 的权重及优化器":"净分差区间上限低于零时退回最佳模型，否则继承本代";
   line(15,"登记下一代训练",d.next_ready,d.next_ready?d.next_label:"等待登记",
-       "下一代继承本代学习权重和优化器，最佳模型单独记录");
+       ppo?handoff:"下一代继承本代学习权重和优化器，最佳模型单独记录");
   onlineTables(d);
 }
 function onlineTables(d){
   const rows=Array.isArray(d.batch_rows)?d.batch_rows.slice().reverse():[];
   const modules=Array.isArray(d.modules)?d.modules:[];
-  const names={brain:"共享主干",dqn:"动作价值 DQN",local:"本地特征",hand_shape_head:"牌型",own_head:"自选动作",next_rank:"名次辅助"};
+  const names={brain:"共享主干",dqn:"动作价值 DQN",local:"本地特征",hand_shape_head:"牌型",own_head:"自选动作",next_rank:"名次辅助",
+    context:"安庆局面特征",actor:"动作策略",critic:"局面价值"};
   $("batch-summary").textContent="逐批训练记录 · "+fmt(rows.length)+" 批";
   $("module-summary").textContent="网络参数变化"+(d.last_batch?" · 第 "+fmt(d.last_batch.index)+" 批 · "+fmt(modules.length)+" 个模块":"");
   const columns=["index","walls","decisions","changed","chows","pairs","both","steps","clipped"];
@@ -497,6 +538,7 @@ function onlineTables(d){
 function riskOverview(info){
   const on=info?.active===true;
   const online=on && info.mode==="online-v1";
+  const ppo=online && isPPO(info),series=ppo?"M":"R";
   const archive=$("s-archive");
   if(archive.dataset.mode!==String(on)){
     archive.open=!on;
@@ -504,16 +546,17 @@ function riskOverview(info){
   }
   $("s-summary").hidden=!on;
   $("risk-latest").hidden=!on;
-  $("ratings-link").textContent=on?"R 迭代":"实战评分";
+  $("risk-latest").dataset.link="查看 "+series+" 迭代 ↓";
+  $("ratings-link").textContent=on?series+" 迭代":"实战评分";
   $("history-link").textContent=on?"S 采样":"采样记录";
-  $("ratings-title").textContent=on?"R 系列迭代":"实战评分";
+  $("ratings-title").textContent=on?series+" 系列迭代":"实战评分";
   $("target").hidden=on;
   $("risk-info").hidden=!on;
   $("online-records").hidden=!online;
   $("risk-records").hidden=!on || online;
   $("risk-results").hidden=!on;
   $("joint-records").hidden=on;
-  $("title").textContent=on?(info.label||"R 系列")+(online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
+  $("title").textContent=on?(info.label||series+" 系列")+(ppo?" · 四席 PPO 自对弈训练":online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
   $("j-results-title").textContent=(on?"原流程历史 · ":"")+"410 副确认赛 · 分差 Elo";
   $("history-title").textContent=on?"S 系列历史采样":"采样记录";
   if(!on)return;
@@ -526,14 +569,21 @@ function riskOverview(info){
     $("risk-worlds").textContent="常规 "+fmt(info.regular_worlds)+" · 高风险 "+fmt(info.risk_worlds);
   }
   const rows=riskRows(info),pct=x=>num(x)?fmt(100*x,2)+"%":"—";
-  const selection=v=>v.promoted===true?"晋级":v.promoted===false?"未晋级":"待确认";
+  const selection=v=>v.promoted===true?"晋级":v.promoted===false?
+    ppo && (v.rollback===true || v.ci95?.[1]<0)?"退回最佳":"未晋级":"待确认";
   const latest=rows[0];
-  $("risk-latest").textContent=latest?"最近完成 "+latest.label+"　Elo "+fmt(latest.elo,2)+"　每把净分变化 "+signed(latest.delta,3)+"　"+selection(latest):"等待首代独立评测";
+  const against=ppo && latest?.baseline?"较 "+latest.baseline+" 每把净分 ":"每把净分变化 ";
+  $("risk-latest").textContent=latest?"最近完成 "+latest.label+"　Elo "+fmt(latest.elo,2)+"　"+against+signed(latest.delta,3)+"　"+selection(latest):"等待首代独立评测";
   $("risk-results-title").textContent=latest?"最近完成 "+latest.label+" · 同墙换座评测":"同墙换座评测";
   $("risk-scroll").hidden=!rows.length;
   $("risk-caption").textContent=rows.length?"每代用 4,096 副牌墙轮换四席，对手为三家 G10。图中显示最近 "+Math.min(rows.length,12)+" 代的胜负 Elo。净分变化是相对同场基准的每把净分差，95% 区间下限高于零才晋级。":"首场独立评测完成后显示每把净分、被反包率及选拔结果。";
-  drawRows("risk-rows",rows,[v=>v.label,v=>fmt(v.elo,2),selection,v=>signed(v.net,3),v=>signed(v.delta,3),
-    v=>ci(v.ci95,3),v=>pct(v.reverse_rate),v=>pct(v.chow_rate)],"暂无记录");
+  if(ppo && rows.length)$("risk-caption").textContent+=" 净分差区间上限低于零时，下一代退回最佳模型继续训练。十三浪和七星归位按每个候选模型的 16,384 把统计。";
+  for(const id of ["m-win","m-thirteen","m-stars","m-baseline","m-parent"])$(id).hidden=!ppo;
+  const columns=[v=>v.label,v=>fmt(v.elo,2),selection,v=>signed(v.net,3),v=>signed(v.delta,3),
+    v=>ci(v.ci95,3),v=>pct(v.reverse_rate),v=>pct(v.chow_rate)];
+  if(ppo)columns.push(v=>pct(v.win_rate),v=>specialRate(v.thirteen_rate,4096*4),v=>specialRate(v.seven_stars_rate,4096*4),
+    v=>v.baseline||"—",v=>v.next_parent||"—");
+  drawRows("risk-rows",rows,columns,"暂无记录");
 }
 function drawCharts(data){
   if(data.chow_risk?.active)riskChart(data.chow_risk);

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=f8d9aa96676392d9"><script type="module" src="./access.js?v=07ee89943d6785e6"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=4ae44379c6cd6cea"><script type="module" src="./access.js?v=8b3b7dd256e5f506"></script></head>
 <body><main id="access-screen">
   <form id="access-form" method="post" aria-labelledby="access-title">
     <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
@@ -48,14 +48,21 @@
             <div><dt>已用于更新的牌墙</dt><dd id="online-walls"></dd></div>
             <div><dt>已完成批次</dt><dd id="online-batch"></dd></div>
             <div><dt>本代优化步数</dt><dd id="online-steps"></dd><small id="online-total"></small></div>
-            <div><dt>学习席决策</dt><dd id="online-decisions"></dd><small id="online-own"></small></div>
-            <div><dt>学习席吃牌</dt><dd id="online-chows"></dd></div>
+            <div><dt id="decision-label">学习席决策</dt><dd id="online-decisions"></dd><small id="online-own"></small></div>
+            <div><dt id="chow-label">学习席吃牌</dt><dd id="online-chows"></dd></div>
             <div><dt>吃牌与跟打配对</dt><dd id="online-pairs"></dd></div>
-            <div><dt>探索改变选择</dt><dd id="online-changed"></dd></div>
+            <div><dt id="exploration-label">探索改变选择</dt><dd id="online-changed"></dd></div>
             <div><dt>本代起始模型</dt><dd id="online-parent"></dd></div>
             <div><dt>本代评测基准</dt><dd id="online-best"></dd></div>
           </dl>
-          <p class="help">每批自对弈后更新权重，下一批使用新权重。独立评测另计牌墙。</p>
+          <p class="help" id="online-protocol">每批自对弈后更新权重，下一批使用新权重。独立评测另计牌墙。</p>
+          <div id="ppo-records" hidden>
+            <h4>四席累计决策</h4>
+            <dl id="ppo-seats" class="model-records"></dl>
+            <h4 id="ppo-batch">最近一批 PPO 训练指标</h4>
+            <dl id="ppo-metrics" class="model-records"></dl>
+            <p class="help">概率比裁剪比例表示动作概率变化超出 PPO 设定范围的样本占比。梯度裁剪步数另见逐批记录。</p>
+          </div>
         </div>
         <div id="risk-records">
         <dl class="model-records">
@@ -108,10 +115,10 @@
   </section>
   <section id="ratings" aria-labelledby="ratings-title"><div class="section-head"><h2 id="ratings-title">实战评分</h2><p id="target">正式联赛目标 <b>3,000</b> Elo</p></div>
     <article class="joint-results" id="risk-results" aria-labelledby="risk-results-title" hidden>
-      <h3 id="risk-results-title">R 系列 · 同墙换座评测</h3>
-      <div id="risk-chart" role="img" aria-label="R 系列最近完成的评测 Elo 走势" hidden></div>
+      <h3 id="risk-results-title">同墙换座评测</h3>
+      <div id="risk-chart" role="img" aria-label="最近完成的评测 Elo 走势" hidden></div>
       <p class="help" id="risk-caption"></p>
-      <div class="table-scroll" id="risk-scroll"><table><thead><tr><th>代次</th><th>Elo</th><th>选拔</th><th>每把净分</th><th>净分变化</th><th>变化 95% 区间</th><th>被反包率</th><th>吃牌率</th></tr></thead><tbody id="risk-rows"></tbody></table></div>
+      <div class="table-scroll" id="risk-scroll"><table><thead><tr><th>代次</th><th>Elo</th><th>选拔</th><th>每把净分</th><th>净分变化</th><th>变化 95% 区间</th><th>被反包率</th><th>吃牌率</th><th id="m-win" hidden>胡牌率</th><th id="m-thirteen" hidden>十三浪率</th><th id="m-stars" hidden>七星归位率</th><th id="m-baseline" hidden>同场基准</th><th id="m-parent" hidden>下代起点</th></tr></thead><tbody id="risk-rows"></tbody></table></div>
     </article>
     <details id="s-archive" open><summary id="s-summary">S 系列历史评测与走势</summary>
     <article class="joint-results" aria-labelledby="j-results-title"><div class="title-line"><h3 id="j-results-title">410 副确认赛 · 分差 Elo</h3><span class="result-stage" id="j-rating-stage">等待读取</span></div>
