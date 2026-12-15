@@ -1,4 +1,4 @@
-import {createDashboardFetch} from "./routes.js?v=4a30652872a1826d";
+import {createDashboardFetch} from "./routes.js?v=b0d4e9d278544021";
 
 const screen = document.getElementById("access-screen");
 const form = document.getElementById("access-form");
@@ -6,7 +6,7 @@ const field = document.getElementById("access-password");
 const submit = document.getElementById("access-submit");
 const message = document.getElementById("access-message");
 const key = "aqmj-training-dashboard:tab-session";
-let session = null, board = null, lifetime = null, expiryTimer;
+let session = null, board = null, lifetime = null, expiryTimer, restoreTimer;
 try {
   const saved = JSON.parse(sessionStorage.getItem(key));
   if (typeof saved?.token === "string" && saved.token && Date.now() < saved.until) session = saved;
@@ -15,6 +15,7 @@ try {
 
 function lock(reason) {
   clearTimeout(expiryTimer);
+  clearTimeout(restoreTimer);
   session = null;
   try { sessionStorage.removeItem(key); } catch {}
   lifetime?.abort();
@@ -46,7 +47,7 @@ function watchExpiry() {
 }
 
 async function openBoard(active) {
-  const {mountDashboard} = await import("./ui.js?v=c0f321b15f1d47dd");
+  const {mountDashboard} = await import("./ui.js?v=794aa9c4283ae025");
   if (session !== active || Date.now() >= active.until) {
     watchExpiry();
     return;
@@ -72,7 +73,9 @@ async function openBoard(active) {
 
 async function restore() {
   const active = session;
-  if (!active) return;
+  if (!active || board || submit.disabled) return;
+  clearTimeout(restoreTimer);
+  if (Date.now() >= active.until) return watchExpiry();
   submit.disabled = true;
   message.textContent = "正在验证登录状态…";
   try {
@@ -84,7 +87,12 @@ async function restore() {
     if (!reply.ok) throw Error();
     if (session === active) await openBoard(active);
   } catch {
-    if (session === active) message.textContent = "暂时无法连接看板，请稍后重试。";
+    if (session === active && !board) {
+      // Retry the existing session with a read only. Never retain a password
+      // or replay a login, logout or training-control command after an outage.
+      message.textContent = "暂时无法连接看板，15 秒后自动重试。";
+      restoreTimer = setTimeout(restore, 15000);
+    }
   } finally {
     submit.disabled = false;
   }
@@ -93,6 +101,7 @@ async function restore() {
 form.addEventListener("submit", async event => {
   event.preventDefault();
   if (submit.disabled || !field.value) return;
+  clearTimeout(restoreTimer);
   submit.disabled = true;
   message.textContent = "正在验证…";
   try {

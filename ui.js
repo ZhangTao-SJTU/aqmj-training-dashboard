@@ -655,7 +655,7 @@ $("next").addEventListener("click",()=>{page++;historyRows();});
 let ticks=0;
 refresh();const interval=setInterval(()=>{
   ticks=(ticks+1)%4;
-  if(!document.hidden && !loading && (!ticks || state?.chow_risk?.mode==="online-v1"))refresh();
+  if(!document.hidden && !loading && (!state || !ticks || state.chow_risk?.mode==="online-v1"))refresh();
 },15000);
 $("s-archive").addEventListener("toggle",()=>{if(state && $("s-archive").open)drawCharts(state);});
 window.addEventListener("resize",()=>{if(state)drawCharts(state);},{signal});

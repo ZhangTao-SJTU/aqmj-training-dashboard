@@ -28,6 +28,32 @@ function isControl(info) {
     typeof info.paused === "boolean" && typeof info.can_control === "boolean";
 }
 
+// Hedge only GETs. A slow primary must not spend the whole interaction waiting
+// for its timeout, and a late reply must never submit a second POST.
+async function firstAvailable(roles, parent, probe) {
+  if (!roles.length) return null;
+  const controller = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+  let timer;
+  try {
+    const first = probe(roles[0], signal);
+    if (roles.length === 1) return await first;
+    const useBackup = await Promise.race([
+      first.then(() => false, () => true),
+      new Promise(resolve => { timer = setTimeout(resolve, 1800, true); })
+    ]);
+    if (!useBackup) return await first;
+    signal.throwIfAborted();
+    return await Promise.any([first, probe(roles[1], signal)]);
+  } catch {
+    parent?.throwIfAborted();
+    return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
 export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThis), getToken = () => null,
   onUnauthorized = () => {}, onStatusRoute = () => {} } = {}) {
   let routes, checked = -Infinity, published = -Infinity;
@@ -46,7 +72,9 @@ export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThi
     if (now < nextAttempt.get(fresh)) return Promise.resolve(recentRoutes());
     nextAttempt.set(fresh, now + (fresh ? 120000 : 45000));
     const task = async () => {
-      const bucket = Math.floor(now / (fresh ? 120000 : 45000));
+      // Keep the usual 45s polling interval, but allow a new cache key for a
+      // quick recovery probe. The rate-limited GitHub API remains on 120s.
+      const bucket = Math.floor(now / (fresh ? 120000 : 5000));
       const endpoint = fresh ? apiManifest + "&v=" + bucket : rawManifest + "?v=" + bucket;
       const res = await fetcher(endpoint, { mode: "cors", credentials: "omit", redirect: "error", cache: "no-store",
         signal: timeout(3200), headers: fresh ? { Accept: "application/vnd.github.raw+json" } : {} });
@@ -138,30 +166,33 @@ export function createDashboardFetch({ fetcher = globalThis.fetch.bind(globalThi
     let readOnly;
     for (const fresh of [false,true]) {
       const current = await lookup(fresh);
-      for (const role of ["primary","standby"]) {
+      init.signal?.throwIfAborted();
+      const roles = ["primary","standby"].filter(role => current?.[role] && !tried.has(current[role]));
+      const result = await firstAvailable(roles, init.signal, async (role, signal) => {
         const url = current?.[role];
-        if (!url || tried.has(url)) continue;
         tried.add(url);
-        init.signal?.throwIfAborted();
-        let found;
-        try {
-          const health = login || logout;
-          found = await read(url,role,health ? "/api/health" : path,health ? null : token,init.signal);
-        } catch { continue; }
-        if (found.expired) return unauthorized(token);
-        if (control && !found.data.can_control) {
+        const health = login || logout;
+        const found = await read(url,role,health ? "/api/health" : path,health ? null : token,signal);
+        if (!found.expired && control && !found.data.can_control) {
           if (!write) readOnly = found.data;
-          continue;
+          throw Error("Read-only relay");
         }
-        if (!write) {
-          if (path === "/api/status") onStatusRoute(role);
-          return Response.json(found.data);
-        }
-        init.signal?.throwIfAborted();
-        return sendOnce(url,role,path,payload,token,init.signal);
+        return {role, url, found};
+      });
+      if (!result) continue;
+      init.signal?.throwIfAborted();
+      const {role, url, found} = result;
+      if (found.expired) return unauthorized(token);
+      if (!write) {
+        if (path === "/api/status") onStatusRoute(role);
+        return Response.json(found.data);
       }
+      return sendOnce(url,role,path,payload,token,init.signal);
     }
     if (readOnly) return Response.json(readOnly);
+    // A published empty manifest revokes both old addresses. Recheck the raw
+    // branch soon, even if the secondary API has exhausted its anonymous quota.
+    nextAttempt.set(false, Math.min(nextAttempt.get(false), Date.now() + 5000));
     if (path === "/api/status") onStatusRoute(null);
     throw Error("暂时连不上本机看板，请稍后重试。");
   };
