@@ -160,11 +160,14 @@ function displayFlow(data) {
   const sample=flow.resource_sample||{},at=Date.parse(sample.sampled_at),changed=Date.parse(controlState?.changed_at);
   const age=Date.now()-at;
   const fresh=mode==="live" && sample.state==="fresh" && num(age) && age>=-3000 && age<=95000 && (!num(changed)||at>=changed);
-  const active=new Set(flow.current_ids||[]),curr=steps.filter(step=>active.has(step.id)),lead=$("flow-current"),list=$("step-list");
+  const active=new Set(flow.current_ids||[]),lead=$("flow-current"),list=$("step-list");
+  const study=plateauView(online && info,mode,stale);
+  const curr=study?[study]:steps.filter(step=>active.has(step.id));
+  if(study)active.add(study.id);
   machineResources(sample,mode,fresh,data.gpu||{},flow.generation,changed);
   lead.replaceChildren();
   list.replaceChildren();
-  const generation=flow.label?flow.label+" · ":num(flow.generation)?"S"+flow.generation+" · ":"";
+  const generation=study?"":flow.label?flow.label+" · ":num(flow.generation)?"S"+flow.generation+" · ":"";
   function effective(step){
     if(!active.has(step.id))return step.state;
     if(mode==="live")return stale && step.state==="active"?"unknown":step.state;
@@ -189,7 +192,7 @@ function displayFlow(data) {
     if(!i)head.id="flow-title";
     block.append(head);
     const meta=el("p",undefined,"current-meta");
-    const phase=online?({online:"在线学习",evaluate:"独立评测"}[step.id]||"调度状态"):"第 "+(steps.indexOf(step)+1)+" / "+steps.length+" 步";
+    const phase=study?"专项进度":online?({online:"在线学习",evaluate:"独立评测"}[step.id]||"调度状态"):"第 "+(steps.indexOf(step)+1)+" / "+steps.length+" 步";
     meta.append(el("strong",labels[kind]||"待核实"),document.createTextNode(phase));
     const progress=progressText(step);
     if(progress)meta.append(document.createTextNode(" · "+progress));
@@ -430,8 +433,85 @@ function selectGeneration(previous){
   displayFlow(state);
 }
 function progressOverdue(info){
-  const at=Date.parse(info.detail?.progress_at);
+  const special=info.plateau && info.plateau.stage!=="main";
+  const at=Date.parse(special?info.plateau.updated_at:info.detail?.progress_at);
   return num(at) && info.state==="active" && Date.now()-at>180000;
+}
+function jobName(job){
+  const names={retest:"独立复测",promotion:"晋级确认赛",rollback:"退步复核"};
+  return job.id==="chow"?"吃牌与跟打 · 分支对照":job.label+" 对 "+job.baseline+" · "+names[job.purpose];
+}
+function branchResults(box,job){
+  const result=job?.result;
+  box.replaceChildren();
+  box.hidden=!result?.arms;
+  if(box.hidden)return;
+  const names={baseline:"原策略",claim_only:"只改吃牌",discard_only:"只改跟打",joint:"联合调整"};
+  box.append(el("p","每个局面用 "+fmt(result.fit_worlds)+" 组暗牌选动作，再用 "+fmt(result.holdout_worlds)+" 组未参与选择的暗牌比较。共 "+fmt(result.rollouts)+" 次推演。以下均为留出组统计。","help"));
+  const scroller=el("div",undefined,"table-scroll"),table=el("table"),header=el("thead"),titles=el("tr"),body=el("tbody");
+  scroller.setAttribute("tabindex","0");
+  scroller.setAttribute("aria-label","分支推演的留出组对照");
+  const columns=["策略","每把净分","较原策略","95% 区间","改选局面","胡牌率","吃牌率","普通","正包三口","正包四口","反包三口","反包四口"];
+  titles.append(...columns.map(title=>el("th",title)));
+  header.append(titles);
+  for(const [key,name] of Object.entries(names)){
+    const a=result.arms[key],c=a.components,tr=el("tr");
+    const cells=[name,signed(a.net,3),key==="baseline"?"—":signed(a.delta,3),key==="baseline"?"—":ci(a.ci95,3),fmt(a.changed),
+      fmt(a.win_rate*100,2)+"%",fmt(a.chow_rate*100,2)+"%",...[c.ordinary,c.forward3,c.forward4,c.reverse3,c.reverse4].map(v=>signed(v,3))];
+    tr.append(...cells.map(v=>el("td",v)));
+    body.append(tr);
+  }
+  table.append(header,body);scroller.append(table);box.append(scroller);
+}
+function plateauView(info,mode,stale){
+  const box=$("plateau"),p=info?.plateau;
+  box.hidden=!p && !info?.plateau_unverified;
+  if(box.hidden)return null;
+  const list=$("plateau-jobs");
+  list.replaceChildren();
+  const jobs=p?.jobs||[],study=jobs.find(j=>j.id==="chow");
+  branchResults($("plateau-branches"),study);
+  $("plateau-clock").textContent=p?"专项更新 "+stamp(p.updated_at,true):"记录待核实";
+  const research=p?.research_best && jobs.filter(j=>j.purpose==="retest"&&j.status==="complete").length===2?
+    "研究对照首选 "+p.research_best+"，试玩模型保持不变。":"复测仅用于研究，吃牌实验另计局面。";
+  $("plateau-note").textContent=p?"M112 与 M118 各用相同的 16,384 副新牌墙与 M63 对照。双方各轮坐四席，对手为三家 G10。"+research:"无法核实专项回执，暂不显示专项进度。";
+  const state=mode!=="live"?mode:p?.stage==="paused"?"paused":p?.stage==="failed"?"error":stale?"unknown":info.state;
+  const labels={...stepLabels,queued:"待开始",running:"进行中",complete:"已完成",failed:"中断",unverified:"待核实",pausing:"暂停中",resuming:"待恢复"};
+  for(const job of jobs){
+    const item=el("li"),bar=el("progress");
+    const kind=job.status==="running" && state!=="active"?state:job.status;
+    item.dataset.state=kind;
+    bar.max=job.total||1;bar.value=job.done;
+    bar.setAttribute("aria-label",jobName(job)+" · "+progressText(job));
+    const amount=kind==="unverified"?"等待回执":job.total?progressText(job)+" · "+fmt(100*job.done/job.total,1)+"%":"等待登记规模";
+    item.append(el("h4",jobName(job)),bar,el("span",amount,"study-count"),el("span",labels[kind]||"待核实","study-status"));
+    const r=job.result;
+    if(r && job.id!=="chow"){
+      item.append(el("p","每把净分差 "+signed(r.delta,3)+" · 95% 区间 "+ci(r.ci95,3)+" · Elo "+fmt(r.elo,2),"study-score"));
+      item.append(el("p",job.label+" 每把 "+signed(r.net,3)+" 分，"+job.baseline+" 每把 "+signed(r.baseline_net,3)+" 分、Elo "+fmt(r.baseline_elo,2)+"。候选胡牌 "+fmt(100*r.win_rate,2)+"%，吃牌 "+fmt(100*r.chow_rate,2)+"%，被反包 "+fmt(100*r.reverse_rate,2)+"%。"));
+      if(r.ci975)item.append(el("p","两名候选校正后采用 97.5% 区间 "+ci(r.ci975,3)+" · "+(r.eligible?"值得跟进":"尚未证实提升")));
+    } else if(job.id==="chow"){
+      item.append(el("p","比较原策略、只改吃牌、只改吃后弃牌与联合调整，按三口、四口和反包分项核对净分。"));
+    } else if(job.done){
+      item.append(el("p","双方已完成 "+fmt(job.done*8)+" 把 · 每 16 副墙核对一次记录，全部完成后公布净分差、区间与 Elo。"));
+    }
+    list.append(item);
+  }
+  if(!p)return {id:"special",label:"专项进度待核实",state:"unknown"};
+  if(p.stage==="main")return null;
+  const retests=jobs.filter(j=>j.purpose==="retest");
+  const missing=jobs.some(j=>j.status==="unverified");
+  const confirm=jobs.find(j=>j.id==="confirm");
+  const focused=p.stage==="retest"?retests:p.stage==="chow"?[study]:p.stage==="confirm"?[confirm]:jobs.filter(j=>j.status==="running"||j.status==="failed");
+  const matches=focused.filter(Boolean);
+  const pair=matches.length===2 && matches.every(j=>j.purpose==="retest");
+  const focus=matches[0];
+  const name=pair?"M112、M118 同墙复测":focus?jobName(focus):"专项任务";
+  const header={id:"special",label:name,state:missing?"unknown":state,
+    detail:missing?"分块回执暂未核实。":pair?"按两组均完成的牌墙计数，逐组进度见下方。":"",
+    planned_resources:pair?"同墙换座，交替进行":focus?.id==="chow"?"相同暗牌对照，分组留出验证":"独立复核"};
+  if(focus && !missing)Object.assign(header,{done:Math.min(...matches.map(j=>j.done)),total:focus.total,unit:focus.unit});
+  return header;
 }
 function onlineFlow(info,mode,stale){
   const ppo=isPPO(info);
@@ -467,11 +547,12 @@ function onlineFlow(info,mode,stale){
   const consistent=!num(info.batch) || d.batch===info.batch;
   const batchNow=verified && !prior && consistent && !d.fit_complete && num(d.batch) && d.batch<d.batches && (updating||collecting);
   const inArena=!prior && (info.phase==="evaluate" || subphase==="evaluate");
-  const focus=batchNow?(updating?6:2):inArena?(!d.eval_walls?9:!evalDone?11:!result?12:!d.decision_ready?14:15):0;
+  const inStudy=!prior && (info.plateau_unverified || (info.plateau && info.plateau.stage!=="main"));
+  const focus=inStudy?0:batchNow?(updating?6:2):inArena?(!d.eval_walls?9:!evalDone?11:!result?12:!d.decision_ready?14:15):0;
   const note=verified?"每批循环执行前 8 项，同时写入的结果按已完成批次显示。":"等待本代批次记录。暂时只显示调度器汇总，不推算各项完成情况。";
   const evidence=d.progress_at?"最近进度 "+stamp(d.progress_at,true)+"。":"";
   const syncing=!prior && verified && !consistent && !inArena?"正在核对最新批次，以下以已验证记录为准。":"";
-  $("online-note").textContent=prior?"已归档。顶部仍显示当前代的实时进度。":evidence+note+syncing;
+  $("online-note").textContent=prior?"已归档。顶部仍显示实时进度。":inStudy?"以下保留 "+name+" 主线已核实的进度。专项牌墙和局面单独统计。"+evidence:evidence+note+syncing;
   const batchStatus=batchNow && activeState==="active"?" · 第 "+fmt(d.batch+1)+" 批"+(updating?"更新中":"采牌中"):"";
   $("learning-count").textContent=batches(d.saved_batches??d.batch)+batchStatus;
   $("evaluation-count").textContent=ratio(d.eval_walls,d.eval_target," 副墙");
@@ -506,7 +587,7 @@ function onlineFlow(info,mode,stale){
   const played=d.eval_walls>0;
   line(9,"加载候选模型",played,name,played?"已用本代新权重参赛":d.eval_registered?"已登记，等首组实战确认":"训练封存后登记参赛");
   line(10,"加载最佳模型",played,d.best||"待登记",played?"已用本代基准参赛":d.eval_registered?"已登记，等首组实战确认":"使用评测前的最佳模型");
-  line(11,"同墙换座实战",evalDone,ratio(d.eval_walls,d.eval_target," 副"),
+  line(11,ppo && info.plateau?"同墙换座初评":"同墙换座实战",evalDone,ratio(d.eval_walls,d.eval_target," 副"),
        "双方各换四席，对三家 G10 · 共 "+quantity(d.eval_games," 把"),played);
   const special=ppo?" · 十三浪 "+specialRate(result?.thirteen_rate,d.eval_games/2)+" · 七星归位 "+specialRate(result?.seven_stars_rate,d.eval_games/2):"";
   line(12,"汇总实战成绩",Boolean(result),result?"Elo "+fmt(result.elo,2):"等待汇总",
@@ -514,11 +595,14 @@ function onlineFlow(info,mode,stale){
        ppo?"统计净分、Elo、胡牌率、吃牌率、被反包率及十三浪和七星归位占比":"统计净分、Elo、胡牌率、吃牌率和被反包率");
   line(13,"按墙配对重采样",Boolean(result),result?"10,000 次":"计划 10,000 次",
        result?"净分差 "+signed(result.delta,3)+" · 95% 区间 "+ci(result.ci95,3):"计算每把净分差的 95% 置信区间");
-  const rollback=ppo && d.decision_ready && result?.ci95?.[1]<0;
-  line(14,"判定是否晋级",d.decision_ready,d.decision_ready && result?(result.promoted?"已晋级":rollback?"退回最佳":"未晋级"):"等待判定",
-       d.decision_ready && result?"最佳模型 "+(result.promoted?name:d.best)+" · 同场基准每把 "+signed(result.baseline_net,3)+" 分，Elo "+fmt(result.baseline_elo,2):"净分差置信区间下限大于零才晋级");
+  const decision=d.decision||result;
+  const rollback=ppo && d.decision_ready && decision?.rollback===true;
+  const confirmed=decision?.confirmed===true;
+  const rule=ppo && info.plateau?"先初评，再按条件独立确认。判定以最终决策记录为准。":"净分差置信区间下限大于零才晋级";
+  line(14,"判定是否晋级",d.decision_ready,d.decision_ready && decision?(decision.promoted?"已晋级":rollback?"退回最佳":"未晋级"):"等待判定",
+       d.decision_ready && result?"最佳模型 "+(decision.best||(decision.promoted?name:d.best))+(confirmed?" · 确认净分差 "+signed(decision.delta,3)+" · 95% 区间 "+ci(decision.ci95,3):" · 同场基准每把 "+signed(result.baseline_net,3)+" 分，Elo "+fmt(result.baseline_elo,2)):rule);
   const handoff=rollback?"净分差区间上限低于零，下代从最佳模型 "+d.best+" 继续":
-    d.decision_ready?"下一代继承 "+name+" 的权重及优化器":"净分差区间上限低于零时退回最佳模型，否则继承本代";
+    d.decision_ready?"下一代继承 "+(decision?.next_parent||name)+" 的权重及优化器":"退步须独立复核，下一代起点以调度器登记为准";
   line(15,"登记下一代训练",d.next_ready,d.next_ready?d.next_label:"等待登记",
        ppo?handoff:"下一代继承本代学习权重和优化器，最佳模型单独记录");
   onlineTables(d);
@@ -556,7 +640,8 @@ function riskOverview(info){
   $("risk-records").hidden=!on || online;
   $("risk-results").hidden=!on;
   $("joint-records").hidden=on;
-  $("title").textContent=on?(info.label||series+" 系列")+(ppo?" · 四席 PPO 自对弈训练":online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
+  const special=info?.plateau && info.plateau.stage!=="main";
+  $("title").textContent=on?(info.label||series+" 系列")+(special?" · 主线与专项验证":ppo?" · 四席 PPO 自对弈训练":online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
   $("j-results-title").textContent=(on?"原流程历史 · ":"")+"410 副确认赛 · 分差 Elo";
   $("history-title").textContent=on?"S 系列历史采样":"采样记录";
   if(!on)return;
@@ -570,18 +655,19 @@ function riskOverview(info){
   }
   const rows=riskRows(info),pct=x=>num(x)?fmt(100*x,2)+"%":"—";
   const selection=v=>v.promoted===true?"晋级":v.promoted===false?
-    ppo && (v.rollback===true || v.ci95?.[1]<0)?"退回最佳":"未晋级":"待确认";
+    ppo && v.rollback===true?"退回最佳":"未晋级":"待确认";
   const latest=rows[0];
   const against=ppo && latest?.baseline?"较 "+latest.baseline+" 每把净分 ":"每把净分变化 ";
-  $("risk-latest").textContent=latest?"最近完成 "+latest.label+"　Elo "+fmt(latest.elo,2)+"　"+against+signed(latest.delta,3)+"　"+selection(latest):"等待首代独立评测";
+  $("risk-latest").textContent=latest?"最近完成 "+latest.label+"　Elo "+fmt(latest.elo,2)+"　"+against+signed(latest.delta,3)+"　"+selection(latest)+(latest.confirmed?" · 已复核":""):"等待首代独立评测";
   $("risk-results-title").textContent=latest?"最近完成 "+latest.label+" · 同墙换座评测":"同墙换座评测";
   $("risk-scroll").hidden=!rows.length;
   $("risk-caption").textContent=rows.length?"每代用 4,096 副牌墙轮换四席，对手为三家 G10。图中显示最近 "+Math.min(rows.length,12)+" 代的胜负 Elo。净分变化是相对同场基准的每把净分差，95% 区间下限高于零才晋级。":"首场独立评测完成后显示每把净分、被反包率及选拔结果。";
-  if(ppo && rows.length)$("risk-caption").textContent+=" 净分差区间上限低于零时，下一代退回最佳模型继续训练。十三浪和七星归位按每个候选模型的 16,384 把统计。";
+  if(ppo && rows.length)$("risk-caption").textContent="图中显示最近 "+Math.min(rows.length,12)+" 代的胜负 Elo。主线初评 4,096 副，独立确认 16,384 副。每副轮坐四席，对三家 G10。完成确认的代次显示确认赛成绩，其余显示初评成绩。晋级和回退按最终决策记录，专项复测单独展示。";
   for(const id of ["m-win","m-thirteen","m-stars","m-baseline","m-parent"])$(id).hidden=!ppo;
-  const columns=[v=>v.label,v=>fmt(v.elo,2),selection,v=>signed(v.net,3),v=>signed(v.delta,3),
+  const columns=[v=>v.label,v=>fmt(v.elo,2),v=>selection(v)+(v.confirmed?" · 已复核":""),v=>signed(v.net,3),v=>signed(v.delta,3),
     v=>ci(v.ci95,3),v=>pct(v.reverse_rate),v=>pct(v.chow_rate)];
-  if(ppo)columns.push(v=>pct(v.win_rate),v=>specialRate(v.thirteen_rate,4096*4),v=>specialRate(v.seven_stars_rate,4096*4),
+  const games=v=>(v.confirmed?16384:4096)*4;
+  if(ppo)columns.push(v=>pct(v.win_rate),v=>specialRate(v.thirteen_rate,games(v)),v=>specialRate(v.seven_stars_rate,games(v)),
     v=>v.baseline||"—",v=>v.next_parent||"—");
   drawRows("risk-rows",rows,columns,"暂无记录");
 }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=4ae44379c6cd6cea"><script type="module" src="./access.js?v=ebbde1164e2eea7d"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=427e823d73e5808d"><script type="module" src="./access.js?v=57e0f765403b3f00"></script></head>
 <body><main id="access-screen">
   <form id="access-form" method="post" aria-labelledby="access-title">
     <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
@@ -36,6 +36,20 @@
           <p id="machine-sample-time">等待采样</p><dl id="machine-metrics"></dl><p id="machine-gpu-window" hidden></p></div>
       </div>
       <div id="risk-info" hidden>
+        <section id="plateau" aria-labelledby="plateau-title" hidden>
+          <div class="study-head">
+            <h3 id="plateau-title">冠军复测与吃牌实验</h3>
+            <span id="plateau-clock"></span>
+          </div>
+          <p class="help" id="plateau-note"></p>
+          <ol id="plateau-jobs"></ol>
+          <div id="plateau-branches" hidden></div>
+          <details id="plateau-policy">
+            <summary>主线如何决定晋级与回退</summary>
+            <p>主线每代初评 4,096 副。净分差每把至少 +0.20 分，或 95% 区间下限高于零，安排晋级确认赛。只有独立确认的区间下限高于零才晋级。</p>
+            <p>初评区间上限低于零时复核退步。再用 16,384 副新墙，若区间上限仍低于零，下一代才退回最佳模型继续训练。其余情况继承本代权重与优化器。</p>
+          </details>
+        </section>
         <div id="online-records" hidden>
           <div class="online-switch">
             <h3 id="online-selection">在线训练明细</h3>
