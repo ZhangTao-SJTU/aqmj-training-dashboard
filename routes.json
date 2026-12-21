@@ -1,5 +1,5 @@
 {
   "primary": "https://century-isa-ride-instances.trycloudflare.com/",
-  "standby": null,
-  "updated_at": "2026-12-21T06:37:25+00:00"
+  "standby": "https://ecndz-45-62-172-31.run.pinggy-free.link/",
+  "updated_at": "2026-12-21T06:37:32+00:00"
 }
