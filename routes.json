@@ -1,5 +1,5 @@
 {
   "primary": "https://stability-producer-mac-sic.trycloudflare.com/",
-  "standby": "https://kqxrh-45-62-172-31.run.pinggy-free.link/",
-  "updated_at": "2026-12-21T16:24:48+00:00"
+  "standby": null,
+  "updated_at": "2026-12-21T16:29:22+00:00"
 }
