@@ -898,6 +898,28 @@ footer {
 .model-records dd {margin: 1px 0 0; font-weight: 600; font-size: 15px;}
 #risk-info {padding: 12px clamp(16px,3vw,25px); border-bottom: 1px solid var(--line);}
 #risk-info .help {margin: 0;}
+#upgrade,#learning-v2 {padding:6px 0 14px; border-bottom:1px solid var(--line); margin-bottom:14px;}
+#upgrade-clock,#learning-v2-status {font-size:12px;color:var(--muted);}
+#upgrade-stage {margin:10px 0 0; padding:8px 12px; background:#eef6f0; border-left:3px solid var(--green); color:#194932; font-size:13px; line-height:1.65;}
+#upgrade-stage[data-issue="true"] {background:#faf2df; border-color:#ae742d; color:#794816;}
+#risk-info :is(#study-archive,#learning-v2 details) {margin:10px 0 15px;}
+#risk-info :is(#study-archive,#learning-v2 details)>summary {font-size:14px; font-weight:600; color:var(--green); cursor:pointer;}
+#risk-info #study-archive[open]>summary {margin-bottom:9px;}
+#study-archive[hidden],#upgrade[hidden],#learning-v2[hidden],#value-v2[hidden],#retest-outcome[hidden] {display:none;}
+#learning-v2 h4 {font-size:14px; color:#194932; margin:13px 0 6px;}
+#learning-v2 .table-scroll {margin-top:8px;max-height:23rem;overflow:auto;}
+#learning-v2 :is(td,th) {padding:7px 10px;}
+#learning-v2 th {position:sticky;top:0;background:#ecf0e8;}
+#learning-v2 :is(td,th):first-child {position:sticky;left:0;background:var(--panel);font-weight:600;}
+#learning-v2 th:first-child {background:#ecf0e8;z-index:1;}
+#risk-info :is(#learning-v2,#retest-outcome) .model-records {margin-top:10px; font-variant-numeric:tabular-nums; gap:8px 14px;}
+#learning-v2 :is(#cf-totals,#value-metrics) {grid-template-columns:repeat(4,minmax(0,1fr));}
+#learning-v2 #component-metrics {grid-template-columns:repeat(5,minmax(0,1fr));}
+#learning-v2 #cf-totals dd {color:var(--green);}
+@media(max-width:720px) {
+  #learning-v2 :is(#cf-totals,#value-metrics,#component-metrics), #retest-scores {grid-template-columns:repeat(2,minmax(0,1fr));}
+  #retest-scores dd {font-size:14px; overflow-wrap:anywhere;}
+}
 #plateau {margin:0 0 12px; padding:5px 0 14px; border-bottom:1px solid var(--line);}
 .study-head {display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:4px 14px; margin:0 0 5px;}
 .study-head h3 {margin:0; font-size:17px;}

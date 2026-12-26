@@ -161,7 +161,8 @@ function displayFlow(data) {
   const age=Date.now()-at;
   const fresh=mode==="live" && sample.state==="fresh" && num(age) && age>=-3000 && age<=95000 && (!num(changed)||at>=changed);
   const active=new Set(flow.current_ids||[]),lead=$("flow-current"),list=$("step-list");
-  const study=plateauView(online && info,mode,stale);
+  const archived=plateauView(online && info,mode,stale);
+  const study=upgradeView(online && info,mode,stale)||archived;
   const curr=study?[study]:steps.filter(step=>active.has(step.id));
   if(study)active.add(study.id);
   machineResources(sample,mode,fresh,data.gpu||{},flow.generation,changed);
@@ -433,9 +434,93 @@ function selectGeneration(previous){
   displayFlow(state);
 }
 function progressOverdue(info){
+  if(inRetest(info)){
+    const at=Date.parse(info.upgrade?.retest?.progress_at||info.upgrade?.updated_at);
+    return num(at) && info.state==="active" && Date.now()-at>180000;
+  }
   const special=info.plateau && info.plateau.stage!=="main";
   const at=Date.parse(special?info.plateau.updated_at:info.detail?.progress_at);
   return num(at) && info.state==="active" && Date.now()-at>180000;
+}
+function inRetest(info){
+  const u=info?.upgrade;
+  return info?.subphase==="retest169" || u?.status==="retest" ||
+    (["paused","failed","waiting"].includes(u?.status) && u?.retest?.status!=="complete");
+}
+const settlementKeys={ordinary:"普通结算",forward3:"三口正包",forward4:"四口正包",reverse3:"三口反包",reverse4:"四口反包"};
+function upgradeView(info,mode,stale){
+  const u=info?.upgrade,j=u?.retest,r=j?.result,box=$("upgrade"),active=inRetest(info);
+  box.hidden=!u && !info?.upgrade_unverified && !active;
+  if(box.hidden)return null;
+  const bad=!j || j.status==="unverified";
+  const complete=j?.status==="complete" && Boolean(r);
+  const training=info?.detail?.learning_v2;
+  const next=u?"M"+u.start_generation:"新版";
+  const step=$("upgrade-stage");
+  $("upgrade-clock").textContent=bad?"待核实":complete?"复测结束 "+stamp(j.progress_at,true):
+    "复测更新 "+stamp(j.progress_at||u.updated_at,true);
+  $("retest-record").textContent=bad?"等待核实 M169 与 M138 的独立牌墙记录，暂不公布成绩。":
+    "新墙 "+progressText(j)+" · "+fmt(100*j.done/j.total,1)+"% · 双方各轮坐四席，对三家 G10，共完成 "+fmt(j.done*8)+" 把。"+
+    (complete?"按整副墙配对重采样，与原确认赛分开统计。":"每 16 副核验一次，全部完成后公布分差和 Elo。");
+  $("retest-outcome").hidden=!complete;
+  const scores=$("retest-scores");
+  scores.replaceChildren();
+  if(complete){
+    metric(scores,"M169 · 每把净分 / Elo",signed(r.net,3)+" / "+fmt(r.elo,2));
+    metric(scores,"M138 · 每把净分 / Elo",signed(r.baseline_net,3)+" / "+fmt(r.baseline_elo,2));
+    metric(scores,"每把净分差 · 95% 区间",signed(r.delta,3)+"  "+ci(r.ci95,3));
+    metric(scores,"M169 胡牌率",fmt(100*r.win_rate,2)+"%");
+    metric(scores,"M169 吃牌率",fmt(100*r.chow_rate,2)+"%");
+    metric(scores,"M169 被反包率",fmt(100*r.reverse_rate,2)+"%");
+    $("retest-breakdown").textContent=(r.ci95[0]>0?"本次复测支持 M169 占优。":r.ci95[1]<0?"本次复测支持 M138 占优。":"两者的净分差尚未显著。")+
+      "每把净分差分解为 "+Object.entries(settlementKeys).map(([k,n])=>n+" "+signed(r.components[k],3)).join("，")+"。";
+  }
+  step.dataset.issue=String(bad || u?.status==="failed");
+  step.textContent=bad?"专项记录待核实。主线进度单独显示。":
+    u.status==="failed"?"本轮任务中断，显示最近一次核实的记录。":
+    !complete?"复测后接续 "+info.label+" 已保存的主线进度。"+next+" 起计划加入吃与不吃的反事实学习、总分分布预测和五项结算估值。":
+    training?.latest?info.label+" 已有反事实和分项价值更新记录。实际训练量与误差见本代明细。":
+    training?info.label+" 已登记新版训练，等待首批权重更新记录。":
+    u.status==="bridge"?"复测已完成。"+info.label+" 沿用原训练方案，"+next+" 起启用反事实和分项价值学习。":
+    "复测已完成。等待核实 "+next+" 起的新版训练记录。";
+  if(!active)return null;
+  const state=bad?"unknown":u.status==="failed"?"error":u.status==="paused"?"paused":
+    stale?"unknown":j.status==="queued"?"waiting":info.state;
+  const lead={id:"upgrade",label:"M169 对 M138 · 独立复测",state,
+    detail:bad?"复测分块尚未核实。":complete?"复测已完成，等待主线接续。":
+      "本代训练计数保留在 "+info.label+"，复测牌墙不计入自对弈。",
+    planned_resources:"32,768 副新墙 · 轮换四席 · 对手为三家 G10"};
+  if(!bad)Object.assign(lead,{done:j.done,total:j.total,unit:j.unit});
+  return lead;
+}
+function learningView(d){
+  const block=$("learning-v2"),v=d.learning_v2;
+  block.hidden=!v;
+  if(!v)return;
+  const t=v.totals,m=v.latest,box=$("cf-totals");
+  const hasPairs=Boolean(t.cf_pairs && t.cf_examples_seen && t.cf_grad_pairs);
+  $("learning-v2-title").textContent=d.label+" · 反事实学习与结算估值";
+  $("learning-v2-status").textContent=!m?"已登记，待首批记录":hasPairs?"已核实更新 "+fmt(d.batch)+" / "+fmt(d.batches)+" 批":"尚未核实反事实梯度";
+  $("learning-v2-note").textContent="同一局面用相同暗牌比较吃法与不吃，按本家结算净分差训练。累计量只计入已经保存权重并通过核对的批次。";
+  box.replaceChildren();
+  $("value-v2").hidden=!m;
+  if(!m)return;
+  for(const [key,title] of Object.entries({cf_roots:"反事实局面",cf_high_roots:"其中三四口",cf_rollouts:"分支推演次数",
+      cf_pairs:"动作对",cf_grad_pairs:"有非零梯度的动作对",cf_examples_seen:"动作对训练次数",value_rows:"估值样本",value_rows_seen:"估值训练次数"}))
+    metric(box,title,fmt(t[key]));
+  $("value-title").textContent="第 "+fmt(d.batch)+" 批 · 期望净分与学习损失";
+  const total=$("value-metrics"),parts=$("component-metrics");
+  total.replaceChildren();parts.replaceChildren();
+  metric(total,"期望净分偏差",signed(m.value_bias,3)+" 分");
+  metric(total,"总分均方误差",fmt(m.value_expectation_mse,3));
+  metric(total,"反事实损失",d.last_batch?.cf_pairs?fmt(m.cf_loss,5):"本批无配对");
+  metric(total,"分项交叉熵",fmt(m.component_loss,5));
+  for(const [k,title] of Object.entries(settlementKeys))metric(parts,title,fmt(m.component_mse[k],3));
+  const rows=[...d.batch_rows].reverse();
+  $("v2-batches").textContent="逐批核对反事实与分项价值 · "+fmt(rows.length)+" 批";
+  const cols=["index","cf_roots","cf_high_roots","cf_rollouts","cf_pairs","cf_grad_pairs","cf_examples_seen"];
+  drawRows("v2-rows",rows,[...cols.map(k=>r=>fmt(r[k])),r=>r.cf_pairs?fmt(r.cf_loss,5):"—",r=>fmt(r.value_rows),
+    r=>fmt(r.value_rows_seen),r=>signed(r.value_bias,3),r=>fmt(r.value_expectation_mse,3),r=>fmt(r.component_loss,5)],"等待首批记录。");
 }
 function jobName(job){
   const names={retest:"独立复测",promotion:"晋级确认赛",rollback:"退步复核"};
@@ -466,7 +551,14 @@ function branchResults(box,job){
 function plateauView(info,mode,stale){
   const box=$("plateau"),p=info?.plateau;
   box.hidden=!p && !info?.plateau_unverified;
+  const archive=$("study-archive");
+  archive.hidden=box.hidden;
   if(box.hidden)return null;
+  const keepOpen=!info?.upgrade || p?.stage!=="main";
+  if(archive.dataset.focus!==String(keepOpen)){
+    archive.open=keepOpen;
+    archive.dataset.focus=String(keepOpen);
+  }
   const list=$("plateau-jobs");
   list.replaceChildren();
   const jobs=p?.jobs||[],study=jobs.find(j=>j.id==="chow");
@@ -529,8 +621,12 @@ function onlineFlow(info,mode,stale){
   $("online-previous").textContent=hasPrev?"上一代 "+prev.label:"上一代";
   $("online-previous").setAttribute("aria-pressed",String(prior));
   onlineRecords(d,ppo);
+  learningView(d);
+  const v2=d.learning_v2;
+  const extra=v2?3:0;
   $("steps-title").textContent=name+" · 完整训练流程";
-  $("step-count").textContent="8 项学习 · 7 项评测与选拔";
+  $("step-count").textContent=(8+extra)+" 项学习 · 7 项评测与选拔";
+  $("evaluation-steps").setAttribute("start",String(9+extra));
   const quantity=(v,u)=>num(v)?fmt(v)+u:"—";
   const ratio=(n,t,u)=>num(t) && t>0?fmt(n)+" / "+fmt(t)+u:quantity(n,u);
   const percentage=x=>num(x)?fmt(100*x,2)+"%":"—";
@@ -543,17 +639,17 @@ function onlineFlow(info,mode,stale){
   const evalDone=d.eval_walls>0 && d.eval_walls===d.eval_target;
   const result=d.result_ready?d.result:null;
   const subphase=info.subphase;
-  const updating=subphase==="update",collecting=subphase==="capture";
+  const updating=subphase==="update",collecting=subphase==="capture",branching=subphase==="counterfactual";
   const consistent=!num(info.batch) || d.batch===info.batch;
-  const batchNow=verified && !prior && consistent && !d.fit_complete && num(d.batch) && d.batch<d.batches && (updating||collecting);
+  const batchNow=verified && !prior && consistent && !d.fit_complete && num(d.batch) && d.batch<d.batches && (updating||collecting||branching);
   const inArena=!prior && (info.phase==="evaluate" || subphase==="evaluate");
-  const inStudy=!prior && (info.plateau_unverified || (info.plateau && info.plateau.stage!=="main"));
-  const focus=inStudy?0:batchNow?(updating?6:2):inArena?(!d.eval_walls?9:!evalDone?11:!result?12:!d.decision_ready?14:15):0;
-  const note=verified?"每批循环执行前 8 项，同时写入的结果按已完成批次显示。":"等待本代批次记录。暂时只显示调度器汇总，不推算各项完成情况。";
+  const inStudy=!prior && (inRetest(info) || info.plateau_unverified || (info.plateau && info.plateau.stage!=="main"));
+  const focus=inStudy?0:batchNow?(branching?"branches":updating?6:2):inArena?(!d.eval_walls?9:!evalDone?11:!result?12:!d.decision_ready?14:15):0;
+  const note=verified?"每批循环执行前 "+(8+extra)+" 项，同时写入的结果按已完成批次显示。":"等待本代批次记录。暂时只显示调度器汇总，不推算各项完成情况。";
   const evidence=d.progress_at?"最近进度 "+stamp(d.progress_at,true)+"。":"";
   const syncing=!prior && verified && !consistent && !inArena?"正在核对最新批次，以下以已验证记录为准。":"";
   $("online-note").textContent=prior?"已归档。顶部仍显示实时进度。":inStudy?"以下保留 "+name+" 主线已核实的进度。专项牌墙和局面单独统计。"+evidence:evidence+note+syncing;
-  const batchStatus=batchNow && activeState==="active"?" · 第 "+fmt(d.batch+1)+" 批"+(updating?"更新中":"采牌中"):"";
+  const batchStatus=batchNow && activeState==="active"?" · 第 "+fmt(d.batch+1)+" 批"+(updating?"更新中":branching?"推演中":"采牌中"):"";
   $("learning-count").textContent=batches(d.saved_batches??d.batch)+batchStatus;
   $("evaluation-count").textContent=ratio(d.eval_walls,d.eval_target," 副墙");
   function line(i,title,complete,amount,description,partial=false){
@@ -562,10 +658,11 @@ function onlineFlow(info,mode,stale){
     const row=el("li"),titleBox=el("div",undefined,"step-name");
     row.dataset.state=kind;
     if(here && kind==="active")row.setAttribute("aria-current","step");
-    titleBox.append(el("span",String(i).padStart(2,"0"),"step-number"),el("span",title));
+    const number=training.children.length+arena.children.length+1;
+    titleBox.append(el("span",String(number).padStart(2,"0"),"step-number"),el("span",title));
     row.append(titleBox,el("span",labels[kind]||"待核实","step-state"),
       el("span",amount,"step-progress"),el("span",description,"step-info"));
-    (i<=8?training:arena).append(row);
+    (typeof i==="string" || i<=8?training:arena).append(row);
   }
   const committed=d.saved_batches,steps=d.steps;
   line(1,"载入本批训练模型",full(d.captured_batches),batches(d.captured_batches),
@@ -578,6 +675,15 @@ function onlineFlow(info,mode,stale){
        ppo?"每席用自己的实际净分减去局面价值，估计动作优势":"原始净分作奖励，含三口、四口和反包",d.ledger_batches>0);
   line(5,"配对吃牌与同回合弃牌",full(committed),quantity(d.chow_discards," 对"),
        "吃牌 "+quantity(d.chows," 次")+"，仅配对需要模型决策的弃牌",committed>0);
+  if(v2){
+    const t=v2.totals;
+    line("branches","同局面比较吃与不吃",full(committed)&&t.cf_pairs>0,quantity(t.cf_roots," 个局面"),
+         "三四口 "+quantity(t.cf_high_roots," 个")+" · 推演 "+quantity(t.cf_rollouts," 次"),committed>0);
+    line("pairs","反事实动作对训练",full(committed)&&t.cf_grad_pairs>0,quantity(t.cf_examples_seen," 次"),
+         "有非零梯度的动作对 "+ratio(t.cf_grad_pairs,t.cf_pairs," 对"),committed>0);
+    line("values","总分分布与五项结算估值",full(committed)&&t.value_rows_seen>0,quantity(t.value_rows_seen," 次"),
+         "估值样本 "+quantity(t.value_rows," 个")+" · 普通、三四口正包、三四口反包",committed>0);
+  }
   line(6,ppo?"PPO 全网络联合更新":"全网络联合更新",full(committed),quantity(steps," 步"),
        (ppo?"每批训练三遍":"每批训练一遍")+" · 梯度裁剪 "+quantity(d.clipped," 步"),committed>0);
   line(7,"验证权重与梯度",full(d.verified_batches),batches(d.verified_batches),
@@ -611,7 +717,7 @@ function onlineTables(d){
   const rows=Array.isArray(d.batch_rows)?d.batch_rows.slice().reverse():[];
   const modules=Array.isArray(d.modules)?d.modules:[];
   const names={brain:"共享主干",dqn:"动作价值 DQN",local:"本地特征",hand_shape_head:"牌型",own_head:"自选动作",next_rank:"名次辅助",
-    context:"安庆局面特征",actor:"动作策略",critic:"局面价值"};
+    context:"安庆局面特征",actor:"动作策略",critic:"局面价值",distribution:"总分分布与分项估值"};
   $("batch-summary").textContent="逐批训练记录 · "+fmt(rows.length)+" 批";
   $("module-summary").textContent="网络参数变化"+(d.last_batch?" · 第 "+fmt(d.last_batch.index)+" 批 · "+fmt(modules.length)+" 个模块":"");
   const columns=["index","walls","decisions","changed","chows","pairs","both","steps","clipped"];
@@ -642,6 +748,8 @@ function riskOverview(info){
   $("joint-records").hidden=on;
   const special=info?.plateau && info.plateau.stage!=="main";
   $("title").textContent=on?(info.label||series+" 系列")+(special?" · 主线与专项验证":ppo?" · 四席 PPO 自对弈训练":online?" · 在线自对弈训练":" · 吃牌与反包训练"):"联合训练进展";
+  if(ppo && inRetest(info))$("title").textContent="M 系列 · 独立复测";
+  else if(ppo && info.detail?.learning_v2 && !special)$("title").textContent=info.label+" · PPO 与反事实学习";
   $("j-results-title").textContent=(on?"原流程历史 · ":"")+"410 副确认赛 · 分差 Elo";
   $("history-title").textContent=on?"S 系列历史采样":"采样记录";
   if(!on)return;

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=427e823d73e5808d"><script type="module" src="./access.js?v=57e0f765403b3f00"></script></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#164f40"><title>训练看板 · 安庆麻将</title><link rel="icon" href="./tile.png"><link rel="stylesheet" href="./ui.css?v=a9c9d3543311eb21"><script type="module" src="./access.js?v=a868c2cd91587d6e"></script></head>
 <body><main id="access-screen">
   <form id="access-form" method="post" aria-labelledby="access-title">
     <h1 id="access-title"><span class="tile"><img src="./tile.png" alt=""></span>安庆麻将训练看板</h1>
@@ -36,6 +36,20 @@
           <p id="machine-sample-time">等待采样</p><dl id="machine-metrics"></dl><p id="machine-gpu-window" hidden></p></div>
       </div>
       <div id="risk-info" hidden>
+        <section id="upgrade" aria-labelledby="upgrade-heading" hidden>
+          <div class="study-head">
+            <h3 id="upgrade-heading">M169 对 M138 · 独立复测</h3>
+            <span id="upgrade-clock"></span>
+          </div>
+          <p id="retest-record" class="help"></p>
+          <div id="retest-outcome" hidden>
+            <dl id="retest-scores" class="model-records"></dl>
+            <p class="help" id="retest-breakdown"></p>
+          </div>
+          <p id="upgrade-stage"></p>
+        </section>
+        <details id="study-archive" open hidden>
+          <summary>历次复测、离线吃牌实验与选拔规则</summary>
         <section id="plateau" aria-labelledby="plateau-title" hidden>
           <div class="study-head">
             <h3 id="plateau-title">冠军复测与吃牌实验</h3>
@@ -50,6 +64,7 @@
             <p>初评区间上限低于零时复核退步。再用 16,384 副新墙，若区间上限仍低于零，下一代才退回最佳模型继续训练。其余情况继承本代权重与优化器。</p>
           </details>
         </section>
+        </details>
         <div id="online-records" hidden>
           <div class="online-switch">
             <h3 id="online-selection">在线训练明细</h3>
@@ -58,6 +73,27 @@
               <button type="button" id="online-previous" aria-pressed="false" hidden>上一代</button>
             </div>
           </div>
+          <section id="learning-v2" aria-labelledby="learning-v2-title" hidden>
+            <div class="study-head">
+              <h3 id="learning-v2-title">反事实学习与结算估值</h3>
+              <span id="learning-v2-status"></span>
+            </div>
+            <p class="help" id="learning-v2-note"></p>
+            <dl id="cf-totals" class="model-records"></dl>
+            <div id="value-v2" hidden>
+              <h4 id="value-title">本批价值预测</h4>
+              <dl id="value-metrics" class="model-records"></dl>
+              <h4>五项结算价值 · 预测均方误差</h4>
+              <dl id="component-metrics" class="model-records"></dl>
+              <p class="help">总分期望按采牌时的预测计算，偏差为预测减去实际净分。五项误差按三遍训练中的预测汇总。均方误差的单位为分²，独立实战成绩另计。</p>
+              <details>
+                <summary id="v2-batches">逐批核对反事实与价值更新</summary>
+                <div class="table-scroll" tabindex="0" role="region" aria-label="反事实训练与价值误差">
+                  <table><thead><tr><th>批次</th><th>局面</th><th>三四口</th><th>推演次数</th><th>动作对</th><th>有梯度的动作对</th><th>动作对训练次数</th><th>反事实损失</th><th>估值样本</th><th>估值训练次数</th><th>总分偏差</th><th>总分均方误差</th><th>分项损失</th></tr></thead><tbody id="v2-rows"></tbody></table>
+                </div>
+              </details>
+            </div>
+          </section>
           <dl class="model-records">
             <div><dt>已用于更新的牌墙</dt><dd id="online-walls"></dd></div>
             <div><dt>已完成批次</dt><dd id="online-batch"></dd></div>
