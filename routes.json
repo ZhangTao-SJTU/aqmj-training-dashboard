@@ -1,5 +1,5 @@
 {
   "primary": "https://holds-treasurer-vault-transform.trycloudflare.com/",
-  "standby": "https://hjdft-189-24-122-38.run.pinggy-free.link/",
-  "updated_at": "2026-12-27T22:45:58+00:00"
+  "standby": null,
+  "updated_at": "2026-12-27T23:45:58+00:00"
 }
